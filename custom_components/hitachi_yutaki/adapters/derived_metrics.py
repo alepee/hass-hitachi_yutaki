@@ -364,11 +364,15 @@ class DerivedMetricsAdapter:
                 else None
             ),
             operation_mode=operation_mode,
+            is_antilegionella_active=data.get("is_antilegionella_active", False),
         )
 
         # Update each COP service
         for key, service in self._cop_services.items():
-            if self.defrost_guard.is_data_reliable:
+            if (
+                self.defrost_guard.is_data_reliable
+                or cop_input.is_antilegionella_active
+            ):
                 service.update(cop_input)
 
             data[key] = service.get_value()
@@ -513,6 +517,12 @@ class DerivedMetricsAdapter:
         )
         if defrost_id:
             entity_map["is_defrosting"] = defrost_id
+
+        antilegionella_id = registry.async_get_entity_id(
+            "binary_sensor", DOMAIN, f"{entry_id}_antilegionella_cycle"
+        )
+        if antilegionella_id:
+            entity_map["is_antilegionella_active"] = antilegionella_id
 
         # Optional external power/voltage meters (#316): include their *historical*
         # values so each replayed point uses its own power, not a single live read.
