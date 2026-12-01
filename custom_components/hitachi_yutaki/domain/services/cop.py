@@ -73,19 +73,40 @@ class EnergyAccumulator:
         )
         self._prune_old_measurements(current_time)
 
+    def mark_discontinuity(self, timestamp: datetime) -> None:
+        """Break integration without discarding prior valid samples."""
+        measurements = self._storage.get_all()
+        validate_timestamp_awareness(
+            [timestamp, *(item.timestamp for item in measurements)]
+        )
+        if measurements and measurements[-1].is_discontinuity:
+            self._prune_old_measurements(timestamp)
+            return
+        self._storage.append(PowerMeasurement.discontinuity(timestamp))
+        self._prune_old_measurements(timestamp)
+
     def bulk_load(self, measurements: Iterable[PowerMeasurement]) -> None:
         """Load multiple historical measurements."""
         incoming = list(measurements)
-        validate_timestamp_awareness(
-            item.timestamp for item in [*self._storage.get_all(), *incoming]
-        )
-        last_timestamp: datetime | None = None
-        for measurement in sorted(incoming, key=lambda item: item.timestamp):
+        if not incoming:
+            return
+        existing = self._storage.get_all()
+        merged = [*existing, *incoming]
+        validate_timestamp_awareness(item.timestamp for item in merged)
+        # Setup can poll live before Recorder rehydration. Preserve chronological
+        # order, including the newest live markers, in the bounded storage.
+        marker_times = {item.timestamp for item in merged if item.is_discontinuity}
+        merged = [
+            item
+            for item in merged
+            if item.is_discontinuity or item.timestamp not in marker_times
+        ]
+        merged.sort(key=lambda item: item.timestamp)
+        for _ in existing:
+            self._storage.popleft()
+        for measurement in merged:
             self._storage.append(measurement)
-            last_timestamp = measurement.timestamp
-
-        if last_timestamp is not None:
-            self._prune_old_measurements(last_timestamp)
+        self._prune_old_measurements(merged[-1].timestamp)
 
     def get_cop(self, now: datetime | None = None) -> float | None:
         """Calculate COP from accumulated energy using trapezoidal integration.
@@ -105,6 +126,8 @@ class EnergyAccumulator:
         electrical_energy = 0.0
 
         for i in range(len(measurements) - 1):
+            if measurements[i].is_discontinuity or measurements[i + 1].is_discontinuity:
+                continue
             interval_in_seconds = (
                 measurements[i + 1].timestamp - measurements[i].timestamp
             ).total_seconds()
@@ -143,17 +166,23 @@ class EnergyAccumulator:
         With ``now``, stale measurements no longer count (see ``get_cop``).
         """
         measurements = self._window(now)
-        if not measurements:
+        num_measurements = sum(not item.is_discontinuity for item in measurements)
+        if not num_measurements:
             return COPQuality(quality="no_data", measurements=0, time_span_minutes=0.0)
 
-        # Sort measurements by timestamp to ensure correct time span calculation
         sorted_measurements = sorted(measurements, key=lambda m: m.timestamp)
-
-        # Calculate time span of measurements
+        # Count only intervals that can contribute to COP.
         time_span = (
-            sorted_measurements[-1].timestamp - sorted_measurements[0].timestamp
-        ).total_seconds() / 60
-        num_measurements = len(measurements)
+            sum(
+                (
+                    right.timestamp - left.timestamp
+                    for left, right in zip(sorted_measurements, sorted_measurements[1:])
+                    if not left.is_discontinuity and not right.is_discontinuity
+                ),
+                timedelta(),
+            ).total_seconds()
+            / 60
+        )
 
         if num_measurements < COP_MIN_MEASUREMENTS or time_span < COP_MIN_TIME_SPAN:
             quality = "insufficient_data"
@@ -229,6 +258,10 @@ class COPService:
 
     def update(self, data: COPInput, *, timestamp: datetime | None = None) -> None:
         """Admit and accumulate a live or explicitly timestamped COP sample."""
+        # A cycle can begin between scheduled measurements.
+        if data.is_antilegionella_active:
+            self._accumulator.mark_discontinuity(self._timeline.at(timestamp))
+            return
         current_time = elapsed_time(self._clock, timestamp)
         if (
             self._last_measurement_time is not None
@@ -302,6 +335,8 @@ def build_cop_measurement(
     A measured whole-unit power overrides current estimates, including zero
     current. Sum S80 currents before calling the fallback calculator once.
     """
+    if data.is_antilegionella_active:
+        return None
     if data.compressor_frequency is None or data.compressor_frequency <= 0:
         return None
     if expected_mode is not None and data.operation_mode != expected_mode:

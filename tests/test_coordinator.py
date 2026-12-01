@@ -49,6 +49,7 @@ def mock_api_client():
     client.read_value = AsyncMock(return_value=None)
     client.base_keys = ["system_state"]
     client.is_defrosting = False
+    client.is_antilegionella_active = False
     client.restore_failed = False
     client.restore_lost_values = AsyncMock()
     return client
@@ -1059,3 +1060,15 @@ def test_alarm_issue_untouched_by_failed_read(coordinator):
 
     mock_ir.async_create_issue.assert_not_called()
     mock_ir.async_delete_issue.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("active", [False, True])
+async def test_coordinator_publishes_antilegionella_status(
+    coordinator, mock_api_client, active: bool
+) -> None:
+    """Expose the actual API cycle status to derived metrics."""
+    mock_api_client.is_antilegionella_active = active
+    with patch("custom_components.hitachi_yutaki.coordinator.ir"):
+        data = await coordinator._async_update_data()
+    assert data["is_antilegionella_active"] is active
