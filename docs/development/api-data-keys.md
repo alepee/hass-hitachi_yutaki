@@ -22,7 +22,7 @@ client must implement. Key surface area:
 | Writing | `write_value(key, value)` |
 | Key capabilities | `supports_key(key)`, `can_write(key)`, `supported_unit_modes` |
 | Feature detection | `has_dhw`, `has_pool`, `has_circuit(circuit_id, mode)` |
-| Status flags | `is_defrosting`, `is_compressor_running`, `is_boiler_active`, ... |
+| Status flags | `is_defrosting`, `is_antilegionella_active`, `is_compressor_running`, `is_boiler_active`, ... |
 | Unit control | `get/set_unit_power()`, `get/set_unit_mode()` |
 | Circuit control | `get/set_circuit_target_temperature(circuit_id)`, ... |
 | DHW / Pool control | `get/set_dhw_target_temperature()`, ... |

@@ -125,7 +125,8 @@ async def async_replay_cop_history(
         else:
             parser = (
                 _parse_bool
-                if key.endswith("_running") or key == "is_defrosting"
+                if key.endswith("_running")
+                or key in ("is_defrosting", "is_antilegionella_active")
                 else _parse_float
             )
             for state in states:
@@ -168,6 +169,12 @@ async def async_replay_cop_history(
                 observations
             ),
         )
+        # Record the break even when the normal sampling cadence, mode or
+        # defrost guard would reject this observation.
+        if latest.get("is_antilegionella_active"):
+            if not measurements or not measurements[-1].is_discontinuity:
+                measurements.append(PowerMeasurement.discontinuity(timestamp))
+            continue
         if not guard.is_data_reliable or not required_keys.issubset(latest):
             continue
         if (
@@ -272,6 +279,7 @@ def _build_power_measurement(
         secondary_compressor_current=latest.get("secondary_compressor_current"),
         secondary_compressor_frequency=latest.get("secondary_compressor_frequency"),
         operation_mode=resolve_operation_mode(latest.get("operation_state")),
+        is_antilegionella_active=bool(latest.get("is_antilegionella_active", False)),
     )
 
     def historical_power(current: float) -> float:
