@@ -84,6 +84,11 @@ MAINTENANCE_EVENTS_STORE_VERSION = 1
 REFRIGERANT_SAVE_DELAY_S = 600  # debounce persisted writes (flush is daily)
 CYCLING_SAVE_DELAY_S = 600  # same debounce, same daily flush cadence
 
+# Source of the water temperatures fed to the thermal power and COP.
+TEMPERATURE_SOURCE_EXTERNAL = "external"
+TEMPERATURE_SOURCE_GATEWAY = "gateway"
+TEMPERATURE_SOURCE_NONE = "none"
+
 
 class DerivedMetricsAdapter:
     """Computes derived metrics and injects them into the coordinator data dict."""
@@ -269,12 +274,26 @@ class DerivedMetricsAdapter:
         self, data: dict[str, Any], config_key: str, fallback_key: str
     ) -> float | None:
         """Get temperature from configured external entity or coordinator data."""
+        return self._resolve_temperature(data, config_key, fallback_key)[0]
+
+    def _resolve_temperature(
+        self, data: dict[str, Any], config_key: str, fallback_key: str
+    ) -> tuple[float | None, str]:
+        """Resolve a water temperature and its source.
+
+        The source is "external" when the configured entity supplied the
+        value, "gateway" when the gateway register did (no entity configured,
+        or the entity is unavailable), and "none" when neither had a value.
+        """
         entity_id = self._config_entry_data.get(config_key)
         if entity_id:
             value = self._get_float_from_entity(entity_id)
             if value is not None:
-                return value
-        return data.get(fallback_key)
+                return value, TEMPERATURE_SOURCE_EXTERNAL
+        value = data.get(fallback_key)
+        if value is None:
+            return None, TEMPERATURE_SOURCE_NONE
+        return value, TEMPERATURE_SOURCE_GATEWAY
 
     def _get_float_from_entity(self, entity_id: str) -> float | None:
         """Read a float value from a HA entity state."""
@@ -310,15 +329,20 @@ class DerivedMetricsAdapter:
         # Summing the currents first is correct for both backends:
         #   - measured_power path: returned once (whole unit) -> no double count.
         #   - I×U estimate path: U×(I1+I2) == U×I1 + U×I2 -> identical to old sum.
+        #
+        # A missing current reading stays None (rather than 0 A) so the
+        # telemetry source can tell "no data" from "compressor idle".
         current = data.get("compressor_current")
-        total_current = current if current is not None and current > 0 else 0.0
+        total_current: float | None = None
+        if current is not None:
+            total_current = current if current > 0 else 0.0
 
         if self._supports_secondary_compressor:
             sec_current = data.get("secondary_compressor_current")
             sec_freq = data.get("secondary_compressor_frequency")
             # Only count the secondary compressor when it is actually running.
             if sec_current is not None and sec_freq is not None and sec_freq > 0:
-                total_current += sec_current
+                total_current = (total_current or 0.0) + sec_current
 
         # Issue #403: the calculator is called unconditionally, including at
         # zero current. Its priority-1 branch reads CONF_POWER_ENTITY, which
@@ -329,9 +353,15 @@ class DerivedMetricsAdapter:
         # a unit read at a secondary refrigerant cycle, even with the
         # compressor demonstrably running). The I×U estimate is unaffected
         # (U × 0 × cosφ == 0).
-        electrical_power = self._electrical_calculator(total_current)
+        electrical = self._electrical_calculator.resolve(total_current)
+        electrical_power = electrical.power
 
         data["electrical_power"] = round(electrical_power, 3)
+        # Which input actually produced this poll's value: a configured meter
+        # that is unavailable falls back to the estimate, and says so.
+        data["electrical_power_source"] = electrical.source.value
+        # Resolved with the power, so it cannot disagree with the estimate.
+        data["voltage_source"] = electrical.voltage_source.value
         _LOGGER.debug(
             "Electrical: I1=%.1fA, I2=%s, power=%.3f kW",
             current or 0,
@@ -379,10 +409,10 @@ class DerivedMetricsAdapter:
 
     def _update_thermal(self, data: dict[str, Any]) -> None:
         """Compute thermal power and energy, inject into data."""
-        water_inlet = self._get_temperature(
+        water_inlet, inlet_source = self._resolve_temperature(
             data, CONF_WATER_INLET_TEMP_ENTITY, "water_inlet_temp"
         )
-        water_outlet = self._get_temperature(
+        water_outlet, outlet_source = self._resolve_temperature(
             data, CONF_WATER_OUTLET_TEMP_ENTITY, "water_outlet_temp"
         )
         water_flow = data.get("water_flow")
@@ -390,6 +420,15 @@ class DerivedMetricsAdapter:
         if not self.defrost_guard.is_data_reliable:
             water_inlet = None
             water_outlet = None
+            inlet_source = TEMPERATURE_SOURCE_NONE
+            outlet_source = TEMPERATURE_SOURCE_NONE
+
+        # The thermal power and COP use these values, but the
+        # water_*_temp keys keep the gateway reading: say which one fed them.
+        # Published after the defrost guard: a discarded temperature fed
+        # nothing, so its source is "none".
+        data["water_inlet_temp_source"] = inlet_source
+        data["water_outlet_temp_source"] = outlet_source
 
         operation_state_raw = data.get("operation_state")
         operation_mode = resolve_operation_mode(operation_state_raw)

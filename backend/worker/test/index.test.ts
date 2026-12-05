@@ -307,6 +307,46 @@ describe("hardening (#414)", () => {
     });
   });
 
+  describe("external entity installation fields", () => {
+    it("archives whether each optional entity is configured", async () => {
+      const bucket = createFakeBucket();
+      const entities = {
+        power_entity_configured: true,
+        voltage_entity_configured: false,
+        energy_entity_configured: false,
+        electricity_price_entity_configured: true,
+        water_inlet_temp_entity_configured: false,
+        water_outlet_temp_entity_configured: false,
+      };
+
+      const res = await worker.fetch(
+        makeRequest(installationPayload(entities)),
+        makeEnv(bucket),
+      );
+
+      expect(res.status).toBe(202);
+      const archived = await storedPayload(bucket);
+      expect(archived.data).toMatchObject(entities);
+    });
+
+    it("never archives an entity_id, whatever the key", async () => {
+      const bucket = createFakeBucket();
+
+      await worker.fetch(
+        makeRequest(
+          installationPayload({
+            power_entity_configured: "sensor.heat_pump_power",
+            power_entity: "sensor.heat_pump_power",
+          }),
+        ),
+        makeEnv(bucket),
+      );
+
+      const archived = await storedPayload(bucket);
+      expect(JSON.stringify(archived)).not.toContain("sensor.heat_pump_power");
+    });
+  });
+
   describe("installation fields of the wrong type are dropped, not archived", () => {
     it("drops a non-numeric latitude and still accepts the payload", async () => {
       const bucket = createFakeBucket();
@@ -789,6 +829,27 @@ describe("the identity gate", () => {
     const archived = await storedPayload(bucket);
     expect(archived.points[0].outdoor_temp).toBe(5);
     expect(archived.points[0].nested).toBeUndefined();
+  });
+
+  it("keeps the per-point value sources, which are strings", async () => {
+    const bucket = createFakeBucket();
+    const sources = {
+      electrical_power_source: "estimated",
+      voltage_source: "default",
+      water_inlet_temp_source: "gateway",
+      water_outlet_temp_source: "external",
+    };
+
+    await worker.fetch(
+      makeRequest({
+        ...metricsPayload(),
+        points: [{ time: "2026-03-13T12:00:00Z", electrical_power: 0, ...sources }],
+      }),
+      makeEnv(bucket),
+    );
+
+    const archived = await storedPayload(bucket);
+    expect(archived.points[0]).toMatchObject(sources);
   });
 
   it("answers 400, not 500, on a body that is not JSON", async () => {

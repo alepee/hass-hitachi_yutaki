@@ -41,6 +41,12 @@ export interface InstallationPayload extends BasePayload {
     refrigerant_days_since_reset?: number;
     refrigerant_issue_dismissed?: boolean;
     cycling_issue_dismissed?: boolean;
+    power_entity_configured?: boolean;
+    voltage_entity_configured?: boolean;
+    energy_entity_configured?: boolean;
+    electricity_price_entity_configured?: boolean;
+    water_inlet_temp_entity_configured?: boolean;
+    water_outlet_temp_entity_configured?: boolean;
   };
 }
 

@@ -262,3 +262,32 @@ def test_maintenance_telemetry_reports_resets_and_dismissed_issues():
         "refrigerant_issue_dismissed": True,
         "cycling_issue_dismissed": False,
     }
+
+
+@pytest.mark.asyncio
+async def test_installation_reports_external_entities_as_booleans():
+    """Each optional entity is reported as configured or not, never by its id."""
+    coord, hass, _ = _make_coordinator(
+        {"power_entity": "sensor.heat_pump_power", "water_inlet_temp_entity": ""},
+        system_config_value=0,
+    )
+    coord.api_client.has_circuit.return_value = False
+    coord.data = {"system_state": 0}
+    hass.config.latitude = None
+    hass.config.longitude = None
+    coord.telemetry_client = AsyncMock()
+    coord.telemetry_client.send_installation.return_value = True
+
+    with patch("custom_components.hitachi_yutaki.coordinator.ir"):
+        await coord._send_installation_info()
+
+    payload = coord.telemetry_client.send_installation.call_args.args[0].to_dict()
+    assert {k: v for k, v in payload["data"].items() if k.endswith("_configured")} == {
+        "power_entity_configured": True,
+        "voltage_entity_configured": False,
+        "energy_entity_configured": False,
+        "electricity_price_entity_configured": False,
+        "water_inlet_temp_entity_configured": False,
+        "water_outlet_temp_entity_configured": False,
+    }
+    assert "sensor." not in str(payload)

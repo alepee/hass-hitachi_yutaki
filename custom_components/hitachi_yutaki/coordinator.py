@@ -37,6 +37,7 @@ from .const import (
     DEFAULT_CYCLING_DETECTION,
     DEFAULT_REFRIGERANT_DETECTION,
     DOMAIN,
+    EXTERNAL_ENTITY_KEYS,
     RESET_SOURCE_BUTTON,
     RESET_SOURCE_SERVICED,
 )
@@ -445,6 +446,18 @@ class HitachiYutakiDataCoordinator(DataUpdateCoordinator):
         issue = ir.async_get(self.hass).async_get_issue(DOMAIN, issue_id)
         return issue is not None and issue.dismissed_version is not None
 
+    def _external_entities_telemetry(self) -> dict[str, bool]:
+        """Tell, per optional external entity, whether one is configured.
+
+        Lets a fleet analysis tell measured values from estimated ones.
+        Booleans only: the entity_id is a user-chosen string and never leaves
+        the instance.
+        """
+        data = self.config_entry.data
+        return {
+            f"{key}_configured": bool(data.get(key)) for key in EXTERNAL_ENTITY_KEYS
+        }
+
     def _maintenance_telemetry(self) -> dict[str, Any]:
         """Describe the preventive-maintenance detectors for the daily payload.
 
@@ -498,6 +511,7 @@ class HitachiYutakiDataCoordinator(DataUpdateCoordinator):
             longitude=self.hass.config.longitude,
             **self._unit_capabilities(),
             **self._maintenance_telemetry(),
+            **self._external_entities_telemetry(),
         )
         info = anonymize_installation_info(info)
 

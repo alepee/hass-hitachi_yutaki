@@ -76,6 +76,14 @@ class InstallationInfo:
     refrigerant_days_since_reset: int | None = None
     refrigerant_issue_dismissed: bool | None = None
     cycling_issue_dismissed: bool | None = None
+    # Optional external entities: whether each one is configured, never which
+    # entity (the user-chosen entity_id stays on the instance).
+    power_entity_configured: bool | None = None
+    voltage_entity_configured: bool | None = None
+    energy_entity_configured: bool | None = None
+    electricity_price_entity_configured: bool | None = None
+    water_inlet_temp_entity_configured: bool | None = None
+    water_outlet_temp_entity_configured: bool | None = None
 
     def to_dict(self) -> dict:
         """Serialize to dict for JSON payload."""
@@ -97,7 +105,7 @@ class InstallationInfo:
             data["longitude"] = self.longitude
         if self.climate_zone is not None:
             data["climate_zone"] = self.climate_zone
-        for key in _MAINTENANCE_FIELDS:
+        for key in (*_MAINTENANCE_FIELDS, *EXTERNAL_ENTITY_FIELDS):
             value = getattr(self, key)
             if value is not None:
                 data[key] = value
@@ -117,6 +125,15 @@ _MAINTENANCE_FIELDS = (
     "refrigerant_days_since_reset",
     "refrigerant_issue_dismissed",
     "cycling_issue_dismissed",
+)
+
+EXTERNAL_ENTITY_FIELDS = (
+    "power_entity_configured",
+    "voltage_entity_configured",
+    "energy_entity_configured",
+    "electricity_price_entity_configured",
+    "water_inlet_temp_entity_configured",
+    "water_outlet_temp_entity_configured",
 )
 
 

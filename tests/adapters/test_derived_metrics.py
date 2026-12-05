@@ -700,6 +700,161 @@ class TestEnergyAndCost:
         assert data["electrical_power"] == expected
 
 
+def _adapter_with_states(entry_data: dict, states: dict) -> DerivedMetricsAdapter:
+    """Build an adapter whose HA states are served from ``states``."""
+    hass = MagicMock()
+    hass.states.get = states.get
+    config_entry = MagicMock()
+    config_entry.data = entry_data
+    return DerivedMetricsAdapter(
+        hass=hass, config_entry=config_entry, power_supply="single"
+    )
+
+
+def _state(value: str, unit: str | None = None) -> MagicMock:
+    state = MagicMock()
+    state.state = value
+    state.attributes = {"unit_of_measurement": unit} if unit else {}
+    return state
+
+
+_ESTIMATE_10A_DEFAULT_V = round(VOLTAGE_SINGLE_PHASE * 10.0 * POWER_FACTOR / 1000, 3)
+
+
+class TestValueSources:
+    """Each point says which input produced the values telemetry cannot tell apart."""
+
+    def test_estimate_without_meter(self):
+        """No meter configured: the I×U estimate."""
+        data = _sample_data()
+        _make_adapter().update(data)
+        assert data["electrical_power_source"] == "estimated"
+
+    def test_meter_reading(self):
+        """A configured, available meter is the source."""
+        adapter = _adapter_with_states(
+            {"power_entity": "sensor.meter"}, {"sensor.meter": _state("2600", "W")}
+        )
+        data = _sample_data()
+        adapter.update(data)
+        assert data["electrical_power"] == 2.6
+        assert data["electrical_power_source"] == "measured"
+
+    @pytest.mark.parametrize(
+        "states",
+        [
+            pytest.param(
+                {"sensor.meter": _state("unavailable", "W")}, id="unavailable"
+            ),
+            pytest.param({"sensor.meter": _state("n/a", "W")}, id="non-numeric"),
+            pytest.param({"sensor.meter": _state("2600")}, id="no-unit"),
+            pytest.param({}, id="entity-missing"),
+        ],
+    )
+    def test_unreadable_meter_falls_back_to_estimate(self, states):
+        """An unreadable meter falls back to the estimate, and says so."""
+        adapter = _adapter_with_states({"power_entity": "sensor.meter"}, states)
+        data = _sample_data(compressor_current=10.0)
+        adapter.update(data)
+        assert data["electrical_power"] == _ESTIMATE_10A_DEFAULT_V
+        assert data["electrical_power_source"] == "estimated"
+        assert data["voltage_source"] == "default"
+
+    def test_meter_reading_uses_no_voltage(self):
+        """A meter reading involves no voltage, even with a voltage entity."""
+        adapter = _adapter_with_states(
+            {"power_entity": "sensor.meter", "voltage_entity": "sensor.voltage"},
+            {"sensor.meter": _state("2600", "W"), "sensor.voltage": _state("240")},
+        )
+        data = _sample_data()
+        adapter.update(data)
+        assert data["electrical_power_source"] == "measured"
+        assert data["voltage_source"] == "none"
+
+    def test_readable_voltage_entity_is_measured(self):
+        """A readable voltage entity feeds the estimate."""
+        adapter = _adapter_with_states(
+            {"voltage_entity": "sensor.voltage"}, {"sensor.voltage": _state("240")}
+        )
+        data = _sample_data(compressor_current=10.0)
+        adapter.update(data)
+        assert data["electrical_power"] == round(240.0 * 10.0 * POWER_FACTOR / 1000, 3)
+        assert data["electrical_power_source"] == "estimated"
+        assert data["voltage_source"] == "measured"
+
+    def test_unavailable_voltage_entity_falls_back_to_default(self):
+        """An unavailable voltage entity falls back to the default voltage."""
+        adapter = _adapter_with_states(
+            {"voltage_entity": "sensor.voltage"},
+            {"sensor.voltage": _state("unavailable")},
+        )
+        data = _sample_data(compressor_current=10.0)
+        adapter.update(data)
+        assert data["electrical_power"] == _ESTIMATE_10A_DEFAULT_V
+        assert data["electrical_power_source"] == "estimated"
+        assert data["voltage_source"] == "default"
+
+    def test_secondary_compressor_alone_is_estimated(self):
+        """No primary current, running secondary: estimated from the secondary."""
+        adapter = _make_adapter(supports_secondary_compressor=True)
+        data = _sample_data(
+            secondary_compressor_current=10.0, secondary_compressor_frequency=50.0
+        )
+        data.pop("compressor_current")
+        adapter.update(data)
+        assert data["electrical_power"] == _ESTIMATE_10A_DEFAULT_V
+        assert data["electrical_power_source"] == "estimated"
+        assert data["voltage_source"] == "default"
+
+    def test_no_meter_no_current(self):
+        """Neither a meter nor a current reading: no source."""
+        data = _sample_data()
+        data.pop("compressor_current")
+        _make_adapter().update(data)
+        assert data["electrical_power"] == 0.0
+        assert data["electrical_power_source"] == "none"
+        assert data["voltage_source"] == "none"
+
+    def test_water_temperature_sources(self):
+        """External entity when it reads, gateway when it does not."""
+        adapter = _adapter_with_states(
+            {
+                "water_inlet_temp_entity": "sensor.inlet",
+                "water_outlet_temp_entity": "sensor.outlet",
+            },
+            {"sensor.inlet": _state("31.0"), "sensor.outlet": _state("unknown")},
+        )
+        data = _sample_data()
+        adapter.update(data)
+        assert data["water_inlet_temp_source"] == "external"
+        assert data["water_outlet_temp_source"] == "gateway"
+
+    def test_water_temperature_source_none(self):
+        """No external entity and no gateway reading."""
+        data = _sample_data(water_inlet_temp=None)
+        _make_adapter().update(data)
+        assert data["water_inlet_temp_source"] == "none"
+        assert data["water_outlet_temp_source"] == "gateway"
+
+    def test_water_temperature_sources_none_during_defrost(self):
+        """The defrost guard discards the temperatures: they fed nothing."""
+        adapter = _adapter_with_states(
+            {"water_inlet_temp_entity": "sensor.inlet"},
+            {"sensor.inlet": _state("31.0")},
+        )
+        data = _sample_data()
+        adapter.update(data)
+        assert data["water_inlet_temp_source"] == "external"
+
+        data = _sample_data(is_defrosting=True)
+        adapter.update(data)
+        assert not adapter.defrost_guard.is_data_reliable
+        assert data["water_inlet_temp_source"] == "none"
+        assert data["water_outlet_temp_source"] == "none"
+        # The gateway readings themselves are untouched.
+        assert data["water_inlet_temp"] == 30.0
+
+
 class TestRestoreRefrigerantGuard:
     """The restore path tolerates a corrupt persisted snapshot."""
 

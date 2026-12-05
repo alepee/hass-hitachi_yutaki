@@ -103,6 +103,16 @@ CONF_ENERGY_ENTITY = "energy_entity"
 CONF_ELECTRICITY_PRICE_ENTITY = "electricity_price_entity"
 CONF_WATER_INLET_TEMP_ENTITY = "water_inlet_temp_entity"
 CONF_WATER_OUTLET_TEMP_ENTITY = "water_outlet_temp_entity"
+# Every optional external entity a user can wire in. Telemetry reports, per
+# key, only whether it is configured ("<key>_configured"), never the entity_id.
+EXTERNAL_ENTITY_KEYS = (
+    CONF_VOLTAGE_ENTITY,
+    CONF_POWER_ENTITY,
+    CONF_ENERGY_ENTITY,
+    CONF_WATER_INLET_TEMP_ENTITY,
+    CONF_WATER_OUTLET_TEMP_ENTITY,
+    CONF_ELECTRICITY_PRICE_ENTITY,
+)
 CONF_UNIT_ID = "unit_id"
 DEFAULT_UNIT_ID = 0
 # HC-A(16/64)MB unit identity read from the gateway unit table (#353, #476).

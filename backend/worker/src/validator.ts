@@ -51,6 +51,15 @@ const INSTALLATION_FIELDS = new Map<string, "string" | "number" | "boolean">([
   ["refrigerant_days_since_reset", "number"],
   ["refrigerant_issue_dismissed", "boolean"],
   ["cycling_issue_dismissed", "boolean"],
+  // Optional external entities: whether each one is configured, so a fleet
+  // analysis can tell measured values from estimated ones. Booleans only: an
+  // entity_id is user-chosen, and the typed whitelist drops any string here.
+  ["power_entity_configured", "boolean"],
+  ["voltage_entity_configured", "boolean"],
+  ["energy_entity_configured", "boolean"],
+  ["electricity_price_entity_configured", "boolean"],
+  ["water_inlet_temp_entity_configured", "boolean"],
+  ["water_outlet_temp_entity_configured", "boolean"],
 ]);
 
 /** Allowed daily stats data fields (whitelist). */
