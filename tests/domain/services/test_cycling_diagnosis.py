@@ -171,6 +171,24 @@ def test_defrost_discards_the_cycle_in_progress() -> None:
     assert broken_cycles < clean_cycles
 
 
+def test_data_hole_discards_the_cycle_around_it() -> None:
+    """A hole in the polls looks like a long rest: that cycle is not measured."""
+    clean = _monitor()
+    _next_day(clean, _simulate(clean, start=START, cycles=12))
+    holed = _monitor()
+    now = _simulate(holed, start=START, cycles=6)
+    now = _simulate(holed, start=now + timedelta(minutes=10), cycles=6)
+    _next_day(holed, now)
+
+    clean_diagnosis = clean.get_status().diagnosis
+    holed_diagnosis = holed.get_status().diagnosis
+    assert clean_diagnosis is not None
+    assert holed_diagnosis is not None
+    assert holed_diagnosis.cycles < clean_diagnosis.cycles
+    # The cycle spanning the hole would carry a 10-minute rest.
+    assert holed_diagnosis.rest_min == pytest.approx(clean_diagnosis.rest_min)
+
+
 def test_secondary_compressor_share_is_measured() -> None:
     """On a cascade unit the share of run time with both compressors is kept."""
     monitor = _monitor()
