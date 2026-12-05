@@ -113,11 +113,16 @@ class ModbusTransport:
             return await self._connect()
 
     async def _connect(self) -> bool:
-        """Open a fresh connection; the caller holds the lock."""
-        if self._closed:
-            _LOGGER.debug("Modbus transport closed, not reconnecting")
-            return False
+        """Open a fresh connection; the caller holds the lock.
+
+        The transport is checked before every attempt: a close requested
+        during the backoff ends the retries, so the unload does not wait for
+        them and no new socket is opened.
+        """
         for attempt in range(self._connect_attempts):
+            if self._closed:
+                _LOGGER.debug("Modbus transport closed, not reconnecting")
+                return False
             try:
                 if self._client.is_socket_open():
                     # A dead socket may fail to close; the new client below

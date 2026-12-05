@@ -330,3 +330,27 @@ async def test_operation_queued_behind_close_does_not_run(
     with pytest.raises(GatewayCommunicationError, match="closed"):
         await queued
     assert pymodbus_client.read_holding_registers.call_count == 1
+
+
+@pytest.mark.asyncio
+async def test_close_during_the_connect_backoff_ends_the_retries(transport):
+    """A close requested while a connect waits between attempts stops it there.
+
+    The close waits for the lock the connect holds, so without this the unload
+    would sit through every remaining attempt and open a socket for nothing.
+    """
+    refused = MagicMock()
+    refused.connect.return_value = False
+    refused.is_socket_open.return_value = False
+
+    async def _sleep(_delay):
+        transport._closed = True  # What close() sets before it takes the lock.
+
+    with (
+        patch(f"{MODULE}.ModbusTcpClient", return_value=refused) as factory,
+        patch(f"{MODULE}.asyncio.sleep", new=AsyncMock(side_effect=_sleep)),
+    ):
+        assert await transport.connect() is False
+
+    assert factory.call_count == 1
+    assert refused.connect.call_count == 1
