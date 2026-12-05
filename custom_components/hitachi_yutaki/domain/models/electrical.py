@@ -19,6 +19,20 @@ class ElectricalPowerSource(StrEnum):
     NONE = "none"
 
 
+class VoltageSource(StrEnum):
+    """Where the voltage of an estimated electrical power came from.
+
+    MEASURED: the configured voltage entity supplied the value.
+    DEFAULT: the nominal voltage of the power supply (230 V or 400 V).
+    NONE: the power was not estimated (meter reading, or no data), so no
+    voltage was used.
+    """
+
+    MEASURED = "measured"
+    DEFAULT = "default"
+    NONE = "none"
+
+
 @dataclass
 class ElectricalPowerInput:
     """Input data for electrical power calculation."""
@@ -31,7 +45,8 @@ class ElectricalPowerInput:
 
 @dataclass(frozen=True)
 class ElectricalPowerResult:
-    """Electrical power and the source it was resolved from."""
+    """Electrical power, the source it was resolved from and its voltage source."""
 
     power: float  # kW
     source: ElectricalPowerSource
+    voltage_source: VoltageSource

@@ -372,10 +372,15 @@ chain for input data.
 `resolve_electrical_power` returns the power with the branch that produced it
 (`ElectricalPowerSource`): `measured` for priority 1, `estimated` for 2 and 3,
 and `none` (0 kW) when there is neither a measured power nor a current reading
-(`current=None`). `calculate_electrical_power` returns the power alone. The
-adapter publishes the source as `electrical_power_source`, so a configured
-Power Sensor that is unavailable for a poll shows as `estimated`, not as a
-meter reading.
+(`current=None`). It also returns the voltage the estimate used
+(`VoltageSource`): `measured` for priority 2, `default` for priority 3, and
+`none` when the power was not estimated (priority 1, or no current). Both
+come from the same branch, so they cannot disagree.
+`calculate_electrical_power` returns the power alone (the recorder replay uses
+it). The adapter publishes the sources as `electrical_power_source` and
+`voltage_source`, so a configured Power Sensor that is unavailable for a poll
+shows as `estimated`, not as a meter reading, and an unavailable Voltage
+Sensor shows as `default`.
 
 ### Formulas
 

@@ -835,6 +835,7 @@ describe("the identity gate", () => {
     const bucket = createFakeBucket();
     const sources = {
       electrical_power_source: "estimated",
+      voltage_source: "default",
       water_inlet_temp_source: "gateway",
       water_outlet_temp_source: "external",
     };

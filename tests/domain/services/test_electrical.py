@@ -3,6 +3,7 @@
 from custom_components.hitachi_yutaki.domain.models.electrical import (
     ElectricalPowerInput,
     ElectricalPowerSource,
+    VoltageSource,
 )
 from custom_components.hitachi_yutaki.domain.services.electrical import (
     POWER_FACTOR,
@@ -74,3 +75,23 @@ def test_resolved_source_follows_the_priority():
     assert measured.source is ElectricalPowerSource.MEASURED
     assert (estimated.power, estimated.source) == (0.0, ElectricalPowerSource.ESTIMATED)
     assert (missing.power, missing.source) == (0.0, ElectricalPowerSource.NONE)
+
+
+def test_voltage_source_follows_the_estimate():
+    """The voltage source says which voltage the estimate used, if any."""
+    measured_voltage = resolve_electrical_power(
+        ElectricalPowerInput(current=10.0, voltage=240.0)
+    )
+    default_voltage = resolve_electrical_power(ElectricalPowerInput(current=10.0))
+    metered = resolve_electrical_power(
+        ElectricalPowerInput(current=10.0, measured_power=2.5, voltage=240.0)
+    )
+    missing = resolve_electrical_power(
+        ElectricalPowerInput(current=None, voltage=240.0)
+    )
+    assert measured_voltage.power == (240.0 * 10.0 * POWER_FACTOR) / 1000
+    assert measured_voltage.voltage_source is VoltageSource.MEASURED
+    assert default_voltage.power == (VOLTAGE_SINGLE_PHASE * 10.0 * POWER_FACTOR) / 1000
+    assert default_voltage.voltage_source is VoltageSource.DEFAULT
+    assert metered.voltage_source is VoltageSource.NONE
+    assert missing.voltage_source is VoltageSource.NONE

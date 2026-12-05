@@ -9,6 +9,7 @@ from ..models.electrical import (
     ElectricalPowerInput,
     ElectricalPowerResult,
     ElectricalPowerSource,
+    VoltageSource,
 )
 
 # Configuration constants for electrical power calculation
@@ -35,6 +36,9 @@ def resolve_electrical_power(data: ElectricalPowerInput) -> ElectricalPowerResul
     3. Use default voltage for calculation: ESTIMATED
     Without a meter reading nor a current reading, the power is 0 kW and the
     source is NONE, so a consumer can tell "no data" from "0 A measured".
+    An estimate also reports whether its voltage was MEASURED (priority 2) or
+    the DEFAULT of the power supply (priority 3); otherwise the voltage
+    source is NONE, as no voltage was used.
 
     Args:
         data: ElectricalPowerInput with current and optional measurements
@@ -46,17 +50,21 @@ def resolve_electrical_power(data: ElectricalPowerInput) -> ElectricalPowerResul
     # Priority 1: Use direct power measurement if available (already in kW)
     if data.measured_power is not None:
         return ElectricalPowerResult(
-            data.measured_power, ElectricalPowerSource.MEASURED
+            data.measured_power, ElectricalPowerSource.MEASURED, VoltageSource.NONE
         )
 
     if data.current is None:
-        return ElectricalPowerResult(0.0, ElectricalPowerSource.NONE)
+        return ElectricalPowerResult(
+            0.0, ElectricalPowerSource.NONE, VoltageSource.NONE
+        )
 
     # Priority 2: Calculate from voltage and current
     voltage = data.voltage
+    voltage_source = VoltageSource.MEASURED
     if voltage is None:
-        # Use default voltage based on power supply type
+        # Priority 3: use default voltage based on power supply type
         voltage = VOLTAGE_THREE_PHASE if data.is_three_phase else VOLTAGE_SINGLE_PHASE
+        voltage_source = VoltageSource.DEFAULT
 
     # Calculate power based on supply type
     if data.is_three_phase:
@@ -66,4 +74,4 @@ def resolve_electrical_power(data: ElectricalPowerInput) -> ElectricalPowerResul
         # Single phase: P = U * I * cos φ
         power = (voltage * data.current * POWER_FACTOR) / 1000
 
-    return ElectricalPowerResult(power, ElectricalPowerSource.ESTIMATED)
+    return ElectricalPowerResult(power, ElectricalPowerSource.ESTIMATED, voltage_source)

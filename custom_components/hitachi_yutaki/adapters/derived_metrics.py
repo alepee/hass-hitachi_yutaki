@@ -360,6 +360,8 @@ class DerivedMetricsAdapter:
         # Which input actually produced this poll's value: a configured meter
         # that is unavailable falls back to the estimate, and says so.
         data["electrical_power_source"] = electrical.source.value
+        # Resolved with the power, so it cannot disagree with the estimate.
+        data["voltage_source"] = electrical.voltage_source.value
         _LOGGER.debug(
             "Electrical: I1=%.1fA, I2=%s, power=%.3f kW",
             current or 0,
@@ -413,15 +415,20 @@ class DerivedMetricsAdapter:
         water_outlet, outlet_source = self._resolve_temperature(
             data, CONF_WATER_OUTLET_TEMP_ENTITY, "water_outlet_temp"
         )
-        # The thermal power and COP use these values, but the
-        # water_*_temp keys keep the gateway reading: say which one fed them.
-        data["water_inlet_temp_source"] = inlet_source
-        data["water_outlet_temp_source"] = outlet_source
         water_flow = data.get("water_flow")
 
         if not self.defrost_guard.is_data_reliable:
             water_inlet = None
             water_outlet = None
+            inlet_source = TEMPERATURE_SOURCE_NONE
+            outlet_source = TEMPERATURE_SOURCE_NONE
+
+        # The thermal power and COP use these values, but the
+        # water_*_temp keys keep the gateway reading: say which one fed them.
+        # Published after the defrost guard: a discarded temperature fed
+        # nothing, so its source is "none".
+        data["water_inlet_temp_source"] = inlet_source
+        data["water_outlet_temp_source"] = outlet_source
 
         operation_state_raw = data.get("operation_state")
         operation_mode = resolve_operation_mode(operation_state_raw)
