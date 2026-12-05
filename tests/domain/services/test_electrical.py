@@ -2,6 +2,7 @@
 
 from custom_components.hitachi_yutaki.domain.models.electrical import (
     ElectricalPowerInput,
+    ElectricalPowerSource,
 )
 from custom_components.hitachi_yutaki.domain.services.electrical import (
     POWER_FACTOR,
@@ -9,6 +10,7 @@ from custom_components.hitachi_yutaki.domain.services.electrical import (
     VOLTAGE_SINGLE_PHASE,
     VOLTAGE_THREE_PHASE,
     calculate_electrical_power,
+    resolve_electrical_power,
 )
 
 
@@ -60,3 +62,15 @@ def test_measured_power_zero():
     """Zero measured power is returned as-is (not treated as None)."""
     data = ElectricalPowerInput(current=10.0, measured_power=0.0)
     assert calculate_electrical_power(data) == 0.0
+
+
+def test_resolved_source_follows_the_priority():
+    """The source names the branch that produced the power."""
+    measured = resolve_electrical_power(
+        ElectricalPowerInput(current=10.0, measured_power=2.5)
+    )
+    estimated = resolve_electrical_power(ElectricalPowerInput(current=0.0))
+    missing = resolve_electrical_power(ElectricalPowerInput(current=None))
+    assert measured.source is ElectricalPowerSource.MEASURED
+    assert (estimated.power, estimated.source) == (0.0, ElectricalPowerSource.ESTIMATED)
+    assert (missing.power, missing.source) == (0.0, ElectricalPowerSource.NONE)

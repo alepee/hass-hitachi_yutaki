@@ -7,9 +7,9 @@ from contextlib import suppress
 from homeassistant.const import UnitOfPower
 from homeassistant.util.unit_conversion import PowerConverter
 
-from ...domain.models.electrical import ElectricalPowerInput
+from ...domain.models.electrical import ElectricalPowerInput, ElectricalPowerResult
 from ...domain.ports.calculators import ElectricalPowerCalculator
-from ...domain.services.electrical import calculate_electrical_power
+from ...domain.services.electrical import resolve_electrical_power
 
 
 class ElectricalPowerCalculatorAdapter:
@@ -83,9 +83,6 @@ class ElectricalPowerCalculatorAdapter:
     def __call__(self, current: float) -> float:
         """Calculate electrical power in kW.
 
-        Fetches optional measurements from HA entities and delegates to
-        the pure calculation function.
-
         Args:
             current: Electrical current in Amperes
 
@@ -93,8 +90,24 @@ class ElectricalPowerCalculatorAdapter:
             Electrical power in kW
 
         """
-        # Delegate to pure calculation function
-        return calculate_electrical_power(
+        return self.resolve(current).power
+
+    def resolve(self, current: float | None) -> ElectricalPowerResult:
+        """Resolve electrical power in kW and its source.
+
+        Fetches optional measurements from HA entities and delegates to the
+        pure domain function. A configured power meter that is unavailable
+        yields no measurement, so the domain falls back to the estimate and
+        reports it as such.
+
+        Args:
+            current: Electrical current in Amperes, None without a reading
+
+        Returns:
+            ElectricalPowerResult with the power and where it came from
+
+        """
+        return resolve_electrical_power(
             ElectricalPowerInput(
                 current=current,
                 measured_power=self._get_power_in_kw(),

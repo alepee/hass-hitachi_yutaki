@@ -35,6 +35,7 @@ from .const import (
     DEFAULT_REFRIGERANT_DETECTION,
     DEFAULT_TELEMETRY_LEVEL,
     DOMAIN,
+    EXTERNAL_ENTITY_KEYS,
     FLEET_PING_STATS_URL,
 )
 from .profiles import PROFILES
@@ -96,14 +97,7 @@ def _flatten_preventive_maintenance(user_input: dict[str, Any]) -> dict[str, Any
 # existing config entry. Kept in sync with the schema built in async_step_sensors.
 # They are also the only data keys a reconfigure carries over: the rest of
 # entry.data is rebuilt by the gateway steps.
-_OPTIONAL_SENSOR_KEYS = (
-    CONF_VOLTAGE_ENTITY,
-    CONF_POWER_ENTITY,
-    CONF_ENERGY_ENTITY,
-    CONF_WATER_INLET_TEMP_ENTITY,
-    CONF_WATER_OUTLET_TEMP_ENTITY,
-    CONF_ELECTRICITY_PRICE_ENTITY,
-)
+_OPTIONAL_SENSOR_KEYS = EXTERNAL_ENTITY_KEYS
 
 # Schema for gateway selection
 GATEWAY_SELECTION_SCHEMA = vol.Schema(
