@@ -469,8 +469,16 @@ class CyclingMonitor:
 
         Drawn from the most recent stored days that carry one, preferring the
         faulted days among them: the advice is about the days that cycled.
+        Days older than ``STALE_AFTER_DAYS`` are left out, so the explanation
+        expires with the verdict instead of quoting last winter all summer.
         """
-        recent = [a for a in self._storage.get_all() if a.diagnosis is not None]
+        reference = self._current_day
+        recent = [
+            a
+            for a in self._storage.get_all()
+            if a.diagnosis is not None
+            and (reference is None or (reference - a.day).days <= STALE_AFTER_DAYS)
+        ]
         recent = recent[-DIAGNOSIS_DAYS:]
         chosen = [a for a in recent if a.faulted] or recent
         days = [a.diagnosis for a in chosen if a.diagnosis is not None]

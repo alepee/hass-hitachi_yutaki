@@ -138,7 +138,10 @@ Measurement rules:
   the cycle chain;
 - a day needs at least 4 measured cycles; each quantity is the median over them. The
   installation-level figures are the medians of the last 7 daily medians, preferring the
-  faulted days among them, so the advice describes the days that cycled.
+  faulted days among them, so the advice describes the days that cycled. Only days from
+  the last 14 calendar days (`STALE_AFTER_DAYS`) count: the explanation expires with the
+  verdict, so the sensor attributes and the telemetry stop quoting last winter's figures
+  out of season, and recent days without a measurable cycle do not bring back old ones.
 
 The daily diagnosis is persisted with the day's aggregate. It is exposed as attributes of
 `sensor.*_compressor_cycling` (`output_kw`, `absorbed_kw`, `load_ratio_pct`,

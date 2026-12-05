@@ -15,6 +15,7 @@ from custom_components.hitachi_yutaki.domain.models.cycling import (
 )
 from custom_components.hitachi_yutaki.domain.services.cycling import (
     HISTORY_DAYS,
+    STALE_AFTER_DAYS,
     STATUS_ALERT,
     CyclingMonitor,
 )
@@ -209,6 +210,42 @@ def test_diagnosis_survives_a_restart() -> None:
     restored.restore(snapshot)
 
     assert restored.get_status().diagnosis == monitor.get_status().diagnosis
+
+
+def _idle_until(monitor: CyclingMonitor, day: datetime) -> None:
+    """Poll once on a later day with the compressor off."""
+    monitor.update(
+        CyclingInput(operation_mode="heating", compressor_running=False),
+        timestamp=day,
+    )
+
+
+def test_diagnosis_expires_with_the_verdict() -> None:
+    """Off season, last winter's heat balance is no longer reported."""
+    monitor = _monitor()
+    flushed = _next_day(monitor, _simulate(monitor, start=START, cycles=20))
+    assert monitor.get_status().diagnosis is not None
+
+    _idle_until(monitor, flushed + timedelta(days=STALE_AFTER_DAYS - 1))
+    assert monitor.get_status().diagnosis is not None
+
+    _idle_until(monitor, flushed + timedelta(days=STALE_AFTER_DAYS + 1))
+    status = monitor.get_status()
+    assert status.diagnosis is None
+    assert status.diagnosis_days == 0
+
+
+def test_old_diagnosed_days_are_not_quoted_in_season() -> None:
+    """Recent days without measurable cycles do not resurrect old diagnoses."""
+    monitor = _monitor()
+    end = _next_day(monitor, _simulate(monitor, start=START, cycles=20))
+    later = end + timedelta(days=STALE_AFTER_DAYS + 5)
+    # Valid heating days again, but closed by a room thermostat: not measured.
+    _next_day(monitor, _simulate(monitor, start=later, cycles=20, thermo_off=False))
+
+    status = monitor.get_status()
+    assert status.days_since_valid_day == 1
+    assert status.diagnosis is None
 
 
 def test_snapshot_without_diagnosis_still_restores() -> None:
