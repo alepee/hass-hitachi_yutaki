@@ -13,6 +13,12 @@ class PowerMeasurement(NamedTuple):
     timestamp: datetime
     thermal_power: float  # kW
     electrical_power: float  # kW
+    is_discontinuity: bool = False
+
+    @classmethod
+    def discontinuity(cls, timestamp: datetime) -> PowerMeasurement:
+        """Mark a break in integration, not a power sample."""
+        return cls(timestamp, 0.0, 0.0, True)
 
 
 @dataclass
@@ -28,6 +34,7 @@ class COPInput:
     secondary_compressor_current: float | None = None
     secondary_compressor_frequency: float | None = None
     operation_mode: str | None = None  # MODE_HEATING, MODE_COOLING, MODE_DHW, MODE_POOL
+    is_antilegionella_active: bool = False
 
 
 @dataclass

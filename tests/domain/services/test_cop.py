@@ -285,3 +285,50 @@ class TestCOPReadTimeExpiry:
         assert (
             service.get_quality(timestamp=end + timedelta(hours=6)).quality == "no_data"
         )
+
+
+def test_trailing_cycle_marker_does_not_extend_sample_lifetime():
+    """Expire prior power samples even while an observed cycle continues."""
+    clock = FakeClock()
+    service = _build_service(clock=clock)
+    accumulator = service._accumulator
+    start = clock.wall
+    accumulator.add_measurement(6, 2, timestamp=start)
+    accumulator.add_measurement(6, 2, timestamp=start + timedelta(minutes=1))
+    accumulator.mark_discontinuity(start + timedelta(minutes=20))
+    assert accumulator.get_cop(start + timedelta(minutes=20)) == 3
+    assert accumulator.get_cop(start + timedelta(minutes=32)) is None
+    assert accumulator.get_quality(start + timedelta(minutes=32)).measurements == 0
+    accumulator.mark_discontinuity(start + timedelta(minutes=32))
+    assert all(m.is_discontinuity for m in accumulator.measurements)
+
+
+def test_preload_merges_history_with_first_live_cycle_marker():
+    """Keep the first live marker when older recorded samples are preloaded."""
+    clock = FakeClock()
+    service = _build_service(clock=clock)
+    accumulator = service._accumulator
+    start = clock.wall
+
+    def at(minute):
+        return start + timedelta(minutes=minute)
+
+    accumulator.mark_discontinuity(at(3))
+    service.preload_measurements(
+        [
+            PowerMeasurement(at(0), 6, 2),
+            PowerMeasurement(at(1), 6, 2),
+            PowerMeasurement(at(3), 99, 1),
+        ]
+    )
+    accumulator.add_measurement(12, 3, timestamp=at(4))
+    accumulator.add_measurement(12, 3, timestamp=at(5))
+    assert [m.timestamp for m in accumulator.measurements] == [
+        at(0),
+        at(1),
+        at(3),
+        at(4),
+        at(5),
+    ]
+    assert accumulator.measurements[2].is_discontinuity
+    assert round(accumulator.get_cop(), 6) == 18 / 5
