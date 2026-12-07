@@ -33,7 +33,8 @@ measurements over a sliding time window (default 30 minutes).
 ### Input
 
 `COPInput` carries: water inlet/outlet temperatures, water flow, compressor
-current/frequency, optional secondary compressor data, and operation mode.
+current/frequency, optional secondary compressor data, operation mode, and an
+anti-legionella activity flag.
 
 ### Quality levels
 
@@ -71,6 +72,18 @@ inputs use explicit timestamps.
 `COPService.build_measurement` applies the configured mode filter and calculators
 to a historical input without mutating live state. The Recorder adapter
 normalizes each historical snapshot and passes it through that same path.
+Samples marked as anti-legionella active are excluded from COP, including
+Recorder replay when the cycle binary sensor has recorded history. An observed
+cycle breaks trapezoidal integration between the last normal sample before
+the cycle and the first normal sample after it. Normal samples on either side
+remain eligible within the rolling window; discontinuities do not count toward
+sample quality or integrated time. Missing cycle history retains the existing
+admission behavior until a known status is observed; unknown or unavailable
+states retain the last known status in replay. An observed active flag breaks
+integration in every configured COP mode. Samples become eligible again
+when the flag clears, subject to the other filters. No post-cycle
+settling period is applied; a post-cycle lock remains an open question.
+Thermal energy, electrical energy and cost accounting are independent of COP.
 Directional thermal calculators remain directional during replay. A measured
 whole-unit electrical power reading has priority, including when compressor
 current is zero, and secondary currents are summed before a fallback estimate.
