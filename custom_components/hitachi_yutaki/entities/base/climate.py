@@ -53,6 +53,7 @@ class HitachiYutakiClimate(
     """Representation of a Hitachi Yutaki Climate."""
 
     entity_description: HitachiYutakiClimateEntityDescription
+    _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
 
     def __init__(
         self,
@@ -86,7 +87,6 @@ class HitachiYutakiClimate(
         self._attr_min_temp = climate_overrides.get("min_temp", 5.0)
         self._attr_max_temp = climate_overrides.get("max_temp", 35.0)
         self._attr_target_temperature_step = climate_overrides.get("temp_step", 0.5)
-        self._attr_temperature_unit = UnitOfTemperature.CELSIUS
 
         # Set available modes
         if multi_circuit:
@@ -123,7 +123,7 @@ class HitachiYutakiClimate(
         return self.coordinator.last_update_success
 
     @property
-    def current_temperature(self) -> float | None:
+    def native_current_temperature(self) -> float | None:
         """Return the current temperature."""
         if self.coordinator.data is None:
             return None
@@ -133,7 +133,7 @@ class HitachiYutakiClimate(
         )
 
     @property
-    def target_temperature(self) -> float | None:
+    def native_target_temperature(self) -> float | None:
         """Return the temperature we try to reach."""
         if self.coordinator.data is None:
             return None
@@ -141,6 +141,12 @@ class HitachiYutakiClimate(
         return self.coordinator.api_client.get_circuit_target_temperature(
             self._circuit_id
         )
+
+    # Home Assistant before 2026.11 reads the legacy names.
+    if not hasattr(ClimateEntity, "native_temperature_unit"):
+        _attr_temperature_unit = _attr_native_temperature_unit
+        current_temperature = native_current_temperature
+        target_temperature = native_target_temperature
 
     @property
     def hvac_mode(self) -> HVACMode | None:
