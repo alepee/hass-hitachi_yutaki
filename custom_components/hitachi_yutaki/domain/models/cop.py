@@ -34,7 +34,7 @@ class COPInput:
     secondary_compressor_current: float | None = None
     secondary_compressor_frequency: float | None = None
     operation_mode: str | None = None  # MODE_HEATING, MODE_COOLING, MODE_DHW, MODE_POOL
-    is_antilegionella_active: bool = False
+    exclude_from_cop: bool = False  # Whole-unit meter includes an electric heater
 
 
 @dataclass

@@ -258,8 +258,8 @@ class COPService:
 
     def update(self, data: COPInput, *, timestamp: datetime | None = None) -> None:
         """Admit and accumulate a live or explicitly timestamped COP sample."""
-        # A cycle can begin between scheduled measurements.
-        if data.is_antilegionella_active:
+        # A heater can turn on between scheduled measurements.
+        if data.exclude_from_cop:
             self._accumulator.mark_discontinuity(self._timeline.at(timestamp))
             return
         current_time = elapsed_time(self._clock, timestamp)
@@ -335,7 +335,7 @@ def build_cop_measurement(
     A measured whole-unit power overrides current estimates, including zero
     current. Sum S80 currents before calling the fallback calculator once.
     """
-    if data.is_antilegionella_active:
+    if data.exclude_from_cop:
         return None
     if data.compressor_frequency is None or data.compressor_frequency <= 0:
         return None
