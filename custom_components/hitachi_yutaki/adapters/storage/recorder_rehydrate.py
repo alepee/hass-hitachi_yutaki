@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from datetime import datetime, timedelta
 import logging
 
@@ -81,7 +81,7 @@ async def async_replay_cop_history(
     if not states_map:
         return []
 
-    timeline: list[tuple[datetime, str, float | str]] = []
+    timeline: list[tuple[datetime, str, float | str | None]] = []
     for key, entity_id in entity_ids.items():
         states = states_map.get(entity_id)
         if not states:
@@ -101,8 +101,7 @@ async def async_replay_cop_history(
             # using its own unit_of_measurement and store under "measured_power".
             for state in states:
                 parsed = _parse_power_kw(state)
-                if parsed is None:
-                    continue
+                # An unavailable meter restores the current-based estimate.
                 timeline.append(
                     (
                         _as_utc(state.last_changed or state.last_updated),
@@ -126,7 +125,11 @@ async def async_replay_cop_history(
             parser = (
                 _parse_bool
                 if key.endswith("_running")
-                or key in ("is_defrosting", "is_antilegionella_active")
+                or key in (
+                    "is_defrosting",
+                    "is_dhw_heater_active",
+                    "is_space_heater_active",
+                )
                 else _parse_float
             )
             for state in states:
@@ -153,7 +156,11 @@ async def async_replay_cop_history(
     # Apply every change of a poll before admitting a sample. Otherwise entity
     # write order can attach the preceding meter value or mode.
     for timestamp, observations in _poll_windows(timeline):
-        latest.update(observations)
+        for key, value in observations.items():
+            if value is None:
+                latest.pop(key, None)
+            else:
+                latest[key] = value
         inlet = latest.get("water_inlet_temp")
         outlet = latest.get("water_outlet_temp")
         delta_t = outlet - inlet if inlet is not None and outlet is not None else None
@@ -171,7 +178,7 @@ async def async_replay_cop_history(
         )
         # Record the break even when the normal sampling cadence, mode or
         # defrost guard would reject this observation.
-        if latest.get("is_antilegionella_active"):
+        if _heater_excludes_cop(latest):
             if not measurements or not measurements[-1].is_discontinuity:
                 measurements.append(PowerMeasurement.discontinuity(timestamp))
             continue
@@ -205,8 +212,8 @@ async def async_replay_cop_history(
 
 
 def _poll_windows(
-    timeline: list[tuple[datetime, str, float | str]],
-) -> Iterator[tuple[datetime, dict[str, float | str]]]:
+    timeline: list[tuple[datetime, str, float | str | None]],
+) -> Iterator[tuple[datetime, dict[str, float | str | None]]]:
     """Group a sorted timeline into gateway polls.
 
     A poll starts at its first event and takes every event within
@@ -214,7 +221,7 @@ def _poll_windows(
     poll, the last value of each key wins.
     """
     window_start: datetime | None = None
-    observations: dict[str, float | str] = {}
+    observations: dict[str, float | str | None] = {}
     for timestamp, key, value in timeline:
         if window_start is not None and timestamp - window_start >= _POLL_WINDOW:
             yield window_start, observations
@@ -254,6 +261,13 @@ async def async_replay_compressor_states(
     return entries
 
 
+def _heater_excludes_cop(latest: Mapping[str, float | str]) -> bool:
+    """Exclude whole-unit meter readings while either electric heater is on."""
+    return latest.get("measured_power") is not None and bool(
+        latest.get("is_dhw_heater_active") or latest.get("is_space_heater_active")
+    )
+
+
 def _build_power_measurement(
     timestamp: datetime,
     latest: dict[str, float],
@@ -279,7 +293,7 @@ def _build_power_measurement(
         secondary_compressor_current=latest.get("secondary_compressor_current"),
         secondary_compressor_frequency=latest.get("secondary_compressor_frequency"),
         operation_mode=resolve_operation_mode(latest.get("operation_state")),
-        is_antilegionella_active=bool(latest.get("is_antilegionella_active", False)),
+        exclude_from_cop=_heater_excludes_cop(latest),
     )
 
     def historical_power(current: float) -> float:
