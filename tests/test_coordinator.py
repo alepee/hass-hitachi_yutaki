@@ -49,7 +49,8 @@ def mock_api_client():
     client.read_value = AsyncMock(return_value=None)
     client.base_keys = ["system_state"]
     client.is_defrosting = False
-    client.is_antilegionella_active = False
+    client.is_dhw_heater_active = False
+    client.is_space_heater_active = False
     client.restore_failed = False
     client.restore_lost_values = AsyncMock()
     return client
@@ -1063,12 +1064,14 @@ def test_alarm_issue_untouched_by_failed_read(coordinator):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("active", [False, True])
-async def test_coordinator_publishes_antilegionella_status(
-    coordinator, mock_api_client, active: bool
+@pytest.mark.parametrize(("dhw", "space"), [(False, False), (True, False), (False, True)])
+async def test_coordinator_publishes_heater_status(
+    coordinator, mock_api_client, dhw: bool, space: bool
 ) -> None:
-    """Expose the actual API cycle status to derived metrics."""
-    mock_api_client.is_antilegionella_active = active
+    """Expose both heater status bits to derived metrics."""
+    mock_api_client.is_dhw_heater_active = dhw
+    mock_api_client.is_space_heater_active = space
     with patch("custom_components.hitachi_yutaki.coordinator.ir"):
         data = await coordinator._async_update_data()
-    assert data["is_antilegionella_active"] is active
+    assert data["is_dhw_heater_active"] is dhw
+    assert data["is_space_heater_active"] is space

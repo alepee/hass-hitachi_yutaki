@@ -318,7 +318,8 @@ class HitachiYutakiDataCoordinator(DataUpdateCoordinator):
 
             # Inject api_client state into data for derived metrics
             data["is_defrosting"] = self.api_client.is_defrosting
-            data["is_antilegionella_active"] = self.api_client.is_antilegionella_active
+            data["is_dhw_heater_active"] = self.api_client.is_dhw_heater_active
+            data["is_space_heater_active"] = self.api_client.is_space_heater_active
             data["is_compressor_running"] = self.api_client.is_compressor_running
 
             # Enrich data with derived metrics (thermal power, COP, timing)

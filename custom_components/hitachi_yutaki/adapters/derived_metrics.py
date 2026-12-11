@@ -329,7 +329,9 @@ class DerivedMetricsAdapter:
         # a unit read at a secondary refrigerant cycle, even with the
         # compressor demonstrably running). The I×U estimate is unaffected
         # (U × 0 × cosφ == 0).
-        electrical_power = self._electrical_calculator(total_current)
+        electrical_power, measured = self._electrical_calculator.calculate_with_source(
+            total_current
+        )
 
         data["electrical_power"] = round(electrical_power, 3)
         _LOGGER.debug(
@@ -364,15 +366,14 @@ class DerivedMetricsAdapter:
                 else None
             ),
             operation_mode=operation_mode,
-            is_antilegionella_active=data.get("is_antilegionella_active", False),
+            exclude_from_cop=measured and bool(
+                data.get("is_dhw_heater_active") or data.get("is_space_heater_active")
+            ),
         )
 
         # Update each COP service
         for key, service in self._cop_services.items():
-            if (
-                self.defrost_guard.is_data_reliable
-                or cop_input.is_antilegionella_active
-            ):
+            if self.defrost_guard.is_data_reliable or cop_input.exclude_from_cop:
                 service.update(cop_input)
 
             data[key] = service.get_value()
@@ -518,11 +519,12 @@ class DerivedMetricsAdapter:
         if defrost_id:
             entity_map["is_defrosting"] = defrost_id
 
-        antilegionella_id = registry.async_get_entity_id(
-            "binary_sensor", DOMAIN, f"{entry_id}_antilegionella_cycle"
-        )
-        if antilegionella_id:
-            entity_map["is_antilegionella_active"] = antilegionella_id
+        for heater in ("dhw_heater", "space_heater"):
+            heater_id = registry.async_get_entity_id(
+                "binary_sensor", DOMAIN, f"{entry_id}_{heater}"
+            )
+            if heater_id:
+                entity_map[f"is_{heater}_active"] = heater_id
 
         # Optional external power/voltage meters (#316): include their *historical*
         # values so each replayed point uses its own power, not a single live read.

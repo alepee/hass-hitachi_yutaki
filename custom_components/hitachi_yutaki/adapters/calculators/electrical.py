@@ -93,15 +93,20 @@ class ElectricalPowerCalculatorAdapter:
             Electrical power in kW
 
         """
-        # Delegate to pure calculation function
-        return calculate_electrical_power(
+        return self.calculate_with_source(current)[0]
+
+    def calculate_with_source(self, current: float) -> tuple[float, bool]:
+        """Return power and whether it came from a whole-unit meter."""
+        measured_power = self._get_power_in_kw()
+        power = calculate_electrical_power(
             ElectricalPowerInput(
                 current=current,
-                measured_power=self._get_power_in_kw(),
+                measured_power=measured_power,
                 voltage=self._get_float_from_entity("voltage_entity"),
                 is_three_phase=self._is_three_phase,
             )
         )
+        return power, measured_power is not None
 
 
 # Type alias for protocol compliance
