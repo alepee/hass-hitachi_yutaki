@@ -558,18 +558,18 @@ class DerivedMetricsAdapter:
         if defrost_id:
             entity_map["is_defrosting"] = defrost_id
 
-        for heater in ("dhw_heater", "space_heater"):
-            heater_id = registry.async_get_entity_id(
-                "binary_sensor", DOMAIN, f"{entry_id}_{heater}"
-            )
-            if heater_id:
-                entity_map[f"is_{heater}_active"] = heater_id
-
         # Optional external power/voltage meters (#316): include their *historical*
         # values so each replayed point uses its own power, not a single live read.
         power_entity = self._config_entry_data.get(CONF_POWER_ENTITY)
         if power_entity:
             entity_map["power_entity"] = power_entity
+            for heater in ("dhw_heater", "space_heater"):
+                heater_id = registry.async_get_entity_id(
+                    "binary_sensor", DOMAIN, f"{entry_id}_{heater}"
+                )
+                if heater_id:
+                    entity_map[f"is_{heater}_active"] = heater_id
+
         voltage_entity = self._config_entry_data.get(CONF_VOLTAGE_ENTITY)
         if voltage_entity:
             entity_map["voltage_entity"] = voltage_entity
