@@ -112,13 +112,16 @@ See [docs/reference/domain-services.md](docs/reference/domain-services.md) for d
   a lost or desynchronized link (the library does not tell the other holders). A write that reconnects is
   retried only after `async_verify_unit` proves the unit on the new link;
   otherwise it fails.
-- Every library call is bounded by `REQUEST_TIMEOUT` (3 s; the shared
-  connection's own default is 10 s). `reconnect()` never drops a link the
-  library already dropped and another holder reopened: it drops the shared
-  link only when its own failed request left it up, no request of any
-  transport on the endpoint was answered since (queued ones are let settle
-  first; a silent unit behind a serial bridge is not a dead link) and no new
-  link was counted.
+- The transports of one endpoint send one request at a time behind the
+  `LinkPeers` endpoint lock (always taken after the transport's own lock),
+  acquired outside `REQUEST_TIMEOUT` (3 s; the shared connection's own default
+  is 10 s), which bounds the request alone: a wait behind other entries never
+  counts against it. `reconnect()` never drops a link the library already
+  dropped and another holder reopened: it drops the shared link only when its
+  own failed request left it up, no request on the endpoint was answered since
+  (queued ones run first, and an in-flight one is never cut), no other entry
+  got an answer within `ANSWER_WINDOW` (30 s; a silent unit behind a serial
+  bridge is not a dead link) and no new link was counted.
 - Providers own transport-specific validation, fallback identity and optional
   configuration URLs. Setup and config flows do not interpret Modbus states or
   exceptions.

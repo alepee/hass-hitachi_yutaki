@@ -284,15 +284,18 @@ reboot, #511) never overlap, and a write-back re-checks
 always wins. A command also withdraws a lost value the last read queued and
 no plan took yet (the coordinator verifies the unit between the read and the
 restore), so it is never overwritten by the old reference. Each write says whether it is a write-back (`by_restore`), so a
-command is never mistaken for one. Each library call is bounded by
-`REQUEST_TIMEOUT` (3 s, where the shared connection waits 10 s). A
+command is never mistaken for one. The entries of one endpoint send one
+request at a time behind an endpoint lock taken outside `REQUEST_TIMEOUT`
+(3 s, where the shared connection waits 10 s), so the timeout bounds the
+request alone and entries polling together never time out by queueing. A
 reconnection keeps a link that another holder reopened after the library
 dropped the broken one; it drops the shared link only when its own request
 failed and left it up (a gateway that keeps the socket open but stopped
-answering) and no request of any entry on the endpoint was answered since,
-once the requests queued on it have settled. One entry's failure, such as a
-unit switched off behind a serial bridge, does not cut the requests of the
-others. The transport is the only module of the integration
+answering), no request on the endpoint was answered since (the requests queued
+ahead run first, and the drop never cuts one in flight), and no other entry got
+an answer within `ANSWER_WINDOW` (30 s). One entry's failure, such as a unit
+switched off behind a serial bridge, does not cut the link of the others nor
+force them to check their unit again. The transport is the only module of the integration
 that talks to the Modbus library (`homeassistant.components.modbus` and
 `modbus-connection`): it translates every library and socket exception raised
 by a register operation into `GatewayCommunicationError`, chained to the
