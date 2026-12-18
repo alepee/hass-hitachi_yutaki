@@ -64,7 +64,9 @@ def load_env(path: pathlib.Path) -> dict[str, str]:
                 continue
             k, v = line.split("=", 1)
             values[k.strip()] = v.strip().strip("'\"")
-    values.update({k: os.environ[k] for k in ("R2_KEY_ID", "R2_SECRET") if k in os.environ})
+    values.update(
+        {k: os.environ[k] for k in ("R2_KEY_ID", "R2_SECRET") if k in os.environ}
+    )
     return values
 
 
@@ -110,7 +112,9 @@ def process(s3, key: str, apply: bool) -> str:
         return "no_epoch"
     if not apply:
         return "would_fix"
-    body["time"] = datetime.fromtimestamp(epoch, tz=UTC).isoformat().replace("+00:00", "Z")
+    body["time"] = (
+        datetime.fromtimestamp(epoch, tz=UTC).isoformat().replace("+00:00", "Z")
+    )
     body["time_source"] = "backfill"
     s3.put_object(
         Bucket=BUCKET,
@@ -125,19 +129,26 @@ def process(s3, key: str, apply: bool) -> str:
 def main() -> int:
     """Entry point."""
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("--apply", action="store_true", help="rewrite objects (default: dry run)")
+    parser.add_argument(
+        "--apply", action="store_true", help="rewrite objects (default: dry run)"
+    )
     parser.add_argument("--workers", type=int, default=16, help="parallel R2 requests")
     args = parser.parse_args()
 
     here = pathlib.Path(__file__).resolve().parent
     env = load_env(here.parent / ".env.r2")
     if "R2_KEY_ID" not in env or "R2_SECRET" not in env:
-        print("R2_KEY_ID / R2_SECRET missing (backend/.env.r2 or environment)", file=sys.stderr)
+        print(
+            "R2_KEY_ID / R2_SECRET missing (backend/.env.r2 or environment)",
+            file=sys.stderr,
+        )
         return 2
 
     s3 = make_client(env)
     keys = list_keys(s3)
-    print(f"{len(keys)} objects under {PREFIX} ({'APPLY' if args.apply else 'dry run'})")
+    print(
+        f"{len(keys)} objects under {PREFIX} ({'APPLY' if args.apply else 'dry run'})"
+    )
 
     counts: dict[str, int] = {}
     with ThreadPoolExecutor(max_workers=args.workers) as pool:
