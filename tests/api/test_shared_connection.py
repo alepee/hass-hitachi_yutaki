@@ -159,16 +159,30 @@ async def test_endpoint_in_use_with_other_settings(hass):
         assert validation.error == "endpoint_in_use"
 
 
-async def test_setup_retries_while_the_endpoint_is_in_use(hass, caplog):
+async def test_setup_retries_while_the_endpoint_is_in_use(hass):
     """Setup reports the conflict as not ready, and retries later."""
     entry = _entry(hass, 0, profile="yutaki_s")
     hass.config_entries.async_update_entry(entry, unique_id="hitachi_yutaki_x_0")
     tls = ModbusTlsParams(host=HOST, port=PORT)
     async with async_get_temporary_unit(hass, tls, 1):
-        assert not await hass.config_entries.async_setup(entry.entry_id)
+        raised: list[Exception] = []
+
+        def _factory(*args):
+            try:
+                return create_api_client(*args)
+            except Exception as exc:
+                raised.append(exc)
+                raise
+
+        with patch(
+            "custom_components.hitachi_yutaki.create_api_client", side_effect=_factory
+        ):
+            assert not await hass.config_entries.async_setup(entry.entry_id)
+        # The retry comes from the endpoint conflict, whatever its message
+        # (translated since HA 2026.12).
+        assert [type(exc) for exc in raised] == [GatewayEndpointInUseError]
         await hass.async_block_till_done()
 
     assert entry.state is ConfigEntryState.SETUP_RETRY
     # The modbus dependency sets up without any YAML configuration.
     assert "modbus" in hass.config.components
-    assert "already in use with different link settings" in caplog.text
