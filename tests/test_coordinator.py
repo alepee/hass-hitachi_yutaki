@@ -1125,7 +1125,9 @@ def test_alarm_issue_untouched_by_failed_read(coordinator):
     mock_ir.async_delete_issue.assert_not_called()
 
 
-@pytest.mark.parametrize(("dhw", "space"), [(True, False), (False, True)])
+@pytest.mark.parametrize(
+    ("dhw", "space"), [(False, False), (True, False), (False, True)]
+)
 async def test_coordinator_publishes_heater_status(
     coordinator: HitachiYutakiDataCoordinator,
     mock_api_client: MagicMock,

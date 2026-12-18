@@ -27,6 +27,7 @@ _LOGGER = logging.getLogger(__name__)
 # Recorder. Events closer than this belong to the same poll. Kept below the
 # shortest scan interval (1 s) so two polls are never merged.
 _POLL_WINDOW = timedelta(seconds=0.5)
+_HEATER_KEYS = {"is_dhw_heater_active", "is_space_heater_active"}
 
 ThermalCalculator = Callable[[float, float, float], float]
 ElectricalCalculator = Callable[[float], float]
@@ -125,12 +126,8 @@ async def async_replay_cop_history(
             parser = (
                 _parse_bool
                 if key.endswith("_running")
-                or key
-                in (
-                    "is_defrosting",
-                    "is_dhw_heater_active",
-                    "is_space_heater_active",
-                )
+                or key == "is_defrosting"
+                or key in _HEATER_KEYS
                 else _parse_float
             )
             for state in states:
@@ -223,13 +220,18 @@ def _poll_windows(
     """
     window_start: datetime | None = None
     observations: dict[str, float | str | None] = {}
+    metered = False
     for timestamp, key, value in timeline:
         if window_start is not None and timestamp - window_start >= _POLL_WINDOW:
             yield window_start, observations
             window_start, observations = None, {}
-        if window_start is None:
-            window_start = timestamp
         observations[key] = value
+        if key == "measured_power":
+            metered = value is not None
+        # During fallback, carry heater changes into the next poll without
+        # starting a window or advancing the sampling clock on cached values.
+        if window_start is None and (metered or key not in _HEATER_KEYS):
+            window_start = timestamp
     if window_start is not None:
         yield window_start, observations
 

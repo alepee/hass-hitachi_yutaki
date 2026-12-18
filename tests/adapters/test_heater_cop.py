@@ -213,3 +213,52 @@ def test_heater_status_does_not_change_energy_accounting(meter: bool) -> None:
     baseline = totals(False)
     assert all(value > 0 for value in baseline)
     assert totals(True) == baseline
+
+
+@pytest.mark.parametrize("offset", [60, 69.9])
+async def test_heater_does_not_shift_estimated_samples(monkeypatch, offset):
+    """Keep the original poll time during fallback and remember heat on recovery."""
+    start = FakeClock().wall
+
+    def state(key, seconds, value):
+        when = start + timedelta(seconds=seconds)
+        return State(
+            f"sensor.{key}",
+            str(value),
+            {"unit_of_measurement": "W"},
+            last_changed=when,
+            last_updated=when,
+        )
+
+    initial = {
+        "water_inlet_temp": 30,
+        "water_outlet_temp": 35,
+        "water_flow": 1,
+        "compressor_current": 5,
+        "compressor_frequency": 50,
+        "power_entity": "unavailable",
+        "is_dhw_heater_active": "off",
+    }
+    entities = {key: f"sensor.{key}" for key in initial}
+    states = {entities[key]: [state(key, 0, value)] for key, value in initial.items()}
+    for key, seconds, value in (
+        ("is_dhw_heater_active", offset, "on"),
+        ("water_outlet_temp", 70, 37),
+        ("power_entity", 80, 2000),
+    ):
+        states[entities[key]].append(state(key, seconds, value))
+    monkeypatch.setattr(
+        recorder_rehydrate, "_async_fetch_history", AsyncMock(return_value=states)
+    )
+    replay = await recorder_rehydrate.async_replay_cop_history(
+        MagicMock(),
+        entity_ids=entities,
+        window=timedelta(minutes=30),
+        measurement_interval=60,
+        max_measurements=100,
+    )
+    assert [m.timestamp for m in replay] == [
+        start + timedelta(seconds=s) for s in (0, 70, 80)
+    ]
+    assert replay[1].thermal_power > replay[0].thermal_power
+    assert replay[2].is_discontinuity
