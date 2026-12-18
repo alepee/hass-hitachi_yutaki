@@ -102,8 +102,3 @@ class FakeUnit:
     async def write_register(self, address: int, value: int) -> None:
         """Write one holding register."""
         await self._call("write_register", address=address, value=value)
-
-
-def ok(*registers: int) -> list[int]:
-    """Return a successful read of ``registers``."""
-    return list(registers)
