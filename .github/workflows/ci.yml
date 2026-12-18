@@ -96,36 +96,19 @@ jobs:
     #
     # HA version  | phac version
     # ------------|-------------
-    # 2025.1.0    | 0.13.201
-    # 2025.2.0    | 0.13.210
-    # 2025.3.0    | 0.13.221
-    # 2025.4.0    | 0.13.232
-    # 2025.5.0    | 0.13.243
-    # 2025.6.0    | 0.13.251
-    # 2025.7.0    | 0.13.260
-    # 2025.8.0    | 0.13.269
-    # 2025.9.0    | 0.13.277
-    # 2025.10.0   | 0.13.285
-    # 2025.11.0   | 0.13.294
-    # 2025.12.0   | 0.13.298
-    # 2026.1.0    | 0.13.305
-    # 2026.2.0    | 0.13.313
+    # 2026.9.0    | 0.13.363
+    # 2026.10.0   | 0.13.371
     strategy:
       fail-fast: false
       matrix:
         include:
-          # Oldest supported HA version
-          # pycares 4.9+ leaves a shutdown thread that HA 2025.1's test
-          # harness reports as lingering; that release shipped with an older one.
-          - ha-version: "2025.1.0"
-            phac-version: "0.13.201"
-            python-version: "3.13"
-            extra-pins: "pycares<4.9"
-          # Latest HA available on each Python, as locked in uv.lock: newer HA
-          # releases need Python 3.14, so the 3.13 job stays on HA 2026.2.
-          - ha-version: "latest"
-            phac-version: ""
-            python-version: "3.13"
+          # Oldest supported HA version (its Modbus shared connection API),
+          # with the modbus-connection and tmodbus releases it pins.
+          - ha-version: "2026.9.0"
+            phac-version: "0.13.363"
+            python-version: "3.14"
+            extra-pins: "modbus-connection==4.10.0 tmodbus==0.6.2"
+          # Latest HA available, as locked in uv.lock.
           - ha-version: "latest"
             phac-version: ""
             python-version: "3.14"
