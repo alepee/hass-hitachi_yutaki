@@ -33,6 +33,12 @@ failure raises :class:`GatewayCommunicationError`, chained to the library or
 socket exception, so the caller decides whether to reconnect and retry. No
 library exception leaves this module.
 
+Every library call is bounded by :data:`REQUEST_TIMEOUT` (3 s, the pymodbus
+default the integration used before): the shared connection waits 10 s per
+request and per connect, which held a failed poll, and the link of every other
+entry, for half a minute. A late reply is discarded by the library (its
+transaction id no longer has a request).
+
 Exception responses are logged with their detail (exception code): at WARNING
 for input-register reads and writes, which callers do not expect to fail, and
 at DEBUG for holding-register reads, where a refused read is routine (absent
@@ -40,32 +46,46 @@ sensor, fallback register).
 
 Connection epoch (#476): readings taken on two different links may come from a
 gateway that rebooted in between, so :attr:`ModbusTransport.connection_epoch`
-advances whenever a new link may have been opened:
+advances whenever a new link may have been opened. Every transport of this
+integration on one endpoint shares a :class:`LinkPeers` record, and advances:
 
 - when the library reports the link lost (``on_connection_lost``);
-- when a request starts while the link is down, since it opens a new one;
-- when a transport of this integration sees the link go down, by dropping it
-  itself or through a failed request that left it down: every transport of the
-  integration on the same endpoint advances, because the library does not
-  report a link dropped by one of its holders (``disconnect()``, or its own
-  drop on a desynchronized reply) to the others.
+- when any of them sends a request while the link is down, since that request
+  opens a new one;
+- when any of them drops the link, or sees a request fail on a lost or
+  desynchronized link, whatever the link's state right after: the library does
+  not report a link dropped by one of its holders (``disconnect()``, or its own
+  drop on a desynchronized reply) to the others, and another holder may already
+  have reopened it. A spurious advance only costs a unit check.
 
 Residual gap: a link dropped by another integration holding the same endpoint,
 or by the library on that integration's request, and reopened by it before any
 request of ours, goes unnoticed until the periodic unit check. Gateways are
 rarely shared with another integration.
+
+Recovery: a request that times out, or fails without the library dropping the
+link, leaves the link up. That is a link problem only if nothing answers on it
+any more: on a serial bridge, a unit switched off does not answer while the
+other units on the same link do. :meth:`ModbusTransport.reconnect` therefore
+drops the shared link only when no request of any transport on the endpoint
+was answered since the failure (once the requests already queued on it have
+settled), and no new link was counted.
 """
 
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator, Awaitable, Callable, MutableSet
+from collections.abc import AsyncIterator, Awaitable, Callable
+import contextlib
 from contextlib import asynccontextmanager
 import logging
 from typing import TYPE_CHECKING, Any
 import weakref
 
 from modbus_connection import (
+    ClientClosedError,
+    ModbusConnectionError,
+    ModbusDesyncError,
     ModbusError,
     ModbusExceptionError,
     ModbusTcpParams,
@@ -86,22 +106,66 @@ _LOGGER = logging.getLogger(__name__)
 
 DEFAULT_CONNECT_ATTEMPTS = 3
 
+# Bound on each library call, connection included (seconds).
+REQUEST_TIMEOUT = 3.0
+
 # Read by connect() to open the link: requests connect lazily and the library
-# has no other way to open one. Any answer proves the link, an exception
-# response included, so the register needs no meaning on either gateway.
+# has no other way to open one. Input registers 0-2 hold the gateway identity
+# that setup reads on both gateways (``async_get_unique_id``), so the gateway
+# answers there at once; any answer proves the link, an exception response
+# included.
 PROBE_ADDRESS = 0
 
-# The transports of this integration, per gateway endpoint (see the module
-# docstring, connection epoch).
-_TRANSPORTS = f"{DOMAIN}_modbus_transports"
+# The LinkPeers of this integration, per gateway endpoint.
+_LINKS = f"{DOMAIN}_modbus_links"
 
 
-def _peers(hass: HomeAssistant, params: ModbusTcpParams) -> MutableSet[ModbusTransport]:
-    """Return the transports of this integration on the endpoint of ``params``."""
-    registry: dict[Any, MutableSet[ModbusTransport]] = hass.data.setdefault(
-        _TRANSPORTS, {}
-    )
-    return registry.setdefault(params.endpoint, weakref.WeakSet())
+class LinkPeers:
+    """What the transports of the integration on one endpoint share."""
+
+    def __init__(self) -> None:
+        """Start with no transport and no answered request."""
+        self.transports: weakref.WeakSet[ModbusTransport] = weakref.WeakSet()
+        # Requests answered on the endpoint (an exception response included),
+        # by any transport: a failure followed by an answer elsewhere is not
+        # a dead link.
+        self.answers = 0
+        # Requests sent and not yet settled, by any transport.
+        self.in_flight = 0
+        self._settled: list[asyncio.Future[None]] = []
+
+    def request_started(self) -> None:
+        """Count a request sent on the endpoint."""
+        self.in_flight += 1
+
+    def request_settled(self) -> None:
+        """Count a request answered or failed, and wake the waiters."""
+        self.in_flight -= 1
+        waiters, self._settled = self._settled, []
+        for waiter in waiters:
+            if not waiter.done():
+                waiter.set_result(None)
+
+    async def async_wait_settled(self, timeout: float) -> None:
+        """Wait, at most ``timeout`` seconds, until no request is in flight."""
+        loop = asyncio.get_running_loop()
+        with contextlib.suppress(TimeoutError):
+            async with asyncio.timeout(timeout):
+                while self.in_flight:
+                    waiter: asyncio.Future[None] = loop.create_future()
+                    self._settled.append(waiter)
+                    await waiter
+
+    def link_renewed(self) -> None:
+        """Advance the epoch of every transport: the next link is a new one."""
+        for transport in list(self.transports):
+            transport._advance_epoch()
+
+
+def _link_peers(hass: HomeAssistant, params: ModbusTcpParams) -> LinkPeers:
+    """Return the record shared by the transports on the endpoint of ``params``."""
+    registry: dict[Any, LinkPeers] = hass.data.setdefault(_LINKS, {})
+    return registry.setdefault(params.endpoint, LinkPeers())
 
 
 @callback
@@ -117,14 +181,15 @@ def async_get_entry_transport(
     The transport is closed, then the hold released, when the entry unloads;
     Home Assistant closes the link behind the last holder. Raises
     :class:`GatewayEndpointInUseError` when the endpoint is already in use
-    with other link settings.
+    with other link settings (any ``HomeAssistantError`` of the hold, whatever
+    its message).
     """
     params = ModbusTcpParams(host=host, port=port)
     try:
         unit = async_get_unit(hass, entry, params, device_id)
     except HomeAssistantError as exc:
         raise GatewayEndpointInUseError(str(exc)) from exc
-    transport = ModbusTransport(unit, peers=_peers(hass, params))
+    transport = ModbusTransport(unit, peers=_link_peers(hass, params))
     # Registered after the hold, so it runs first (unload callbacks run last
     # registered first).
     entry.async_on_unload(transport.close)
@@ -148,7 +213,7 @@ async def async_temporary_transport(
         unit = await hold.__aenter__()
     except HomeAssistantError as exc:
         raise GatewayEndpointInUseError(str(exc)) from exc
-    transport = ModbusTransport(unit, peers=_peers(hass, params))
+    transport = ModbusTransport(unit, peers=_link_peers(hass, params))
     try:
         yield transport
     finally:
@@ -162,6 +227,8 @@ async def async_temporary_transport(
 
 def _describe(exc: BaseException) -> str:
     """Return the exception type, with its message when it has one."""
+    if isinstance(exc, TimeoutError) and not str(exc):
+        return f"TimeoutError: no answer within {REQUEST_TIMEOUT:g} s"
     return f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
 
 
@@ -172,13 +239,14 @@ class ModbusTransport:
         self,
         unit: ModbusUnit,
         *,
-        peers: MutableSet[ModbusTransport] | None = None,
+        peers: LinkPeers | None = None,
         connect_attempts: int = DEFAULT_CONNECT_ATTEMPTS,
     ) -> None:
         """Initialize the transport on ``unit``; no I/O until a request.
 
-        ``peers`` are the transports of this integration on the same endpoint,
-        this one included once constructed (see the module docstring).
+        ``peers`` is shared by the transports of this integration on the same
+        endpoint, this one included once constructed (see the module
+        docstring).
         """
         self._unit = unit
         self._connect_attempts = connect_attempts
@@ -186,16 +254,14 @@ class ModbusTransport:
         # never drops the link under one in flight.
         self._lock = asyncio.Lock()
         self._epoch = 0
-        # Epoch on which a request failed and left the link up: the link may
-        # be up but unusable (a gateway that stopped answering), and only a
-        # reconnection on that same epoch drops it.
-        self._suspect_epoch: int | None = None
+        # (epoch, answers on the endpoint) when a request failed and left the
+        # link up: the link may be unusable, and a reconnection drops it only
+        # if neither moved since.
+        self._suspect: tuple[int, int] | None = None
         # Set by close(), for good: nothing reaches the library afterwards.
         self._closed = False
-        self._peers: MutableSet[ModbusTransport] = (
-            peers if peers is not None else weakref.WeakSet()
-        )
-        self._peers.add(self)
+        self._peers = peers if peers is not None else LinkPeers()
+        self._peers.transports.add(self)
         self._unsubscribe: Callable[[], None] | None = unit.on_connection_lost(
             self._advance_epoch
         )
@@ -218,11 +284,6 @@ class ModbusTransport:
         """Count a new link (also the ``on_connection_lost`` callback)."""
         self._epoch += 1
 
-    def _link_went_down(self) -> None:
-        """Advance the epoch of every transport of the integration on the endpoint."""
-        for peer in list(self._peers):
-            peer._advance_epoch()
-
     async def connect(self) -> bool:
         """Make sure the link is up, retrying with exponential backoff.
 
@@ -236,10 +297,13 @@ class ModbusTransport:
     async def _connect(self) -> bool:
         """Bring the link up; the caller holds the lock.
 
-        Requests connect lazily, so the link is opened by a probe read. The
-        transport is checked before every attempt: a close requested during
-        the backoff ends the retries, so the unload does not wait for them and
-        no new link is opened.
+        Requests connect lazily, so the link is opened by a probe read. A
+        probe left unanswered on an open link still counts as connected (the
+        socket is open, as a plain TCP connect would report) and does not make
+        the link suspect. The transport is checked before every attempt: a
+        close requested during the backoff ends the retries, so the unload
+        does not wait for them and no new link is opened. A connection closed
+        for good (Home Assistant stopping) ends them too.
         """
         for attempt in range(self._connect_attempts):
             if self._closed:
@@ -249,23 +313,28 @@ class ModbusTransport:
                 return True
             try:
                 await self._send(
-                    lambda: self._unit.read_holding_registers(PROBE_ADDRESS, 1)
+                    lambda: self._unit.read_input_registers(PROBE_ADDRESS, 1),
+                    probe=True,
                 )
             except ModbusExceptionError:
                 pass  # The gateway answered: the link is up.
             except GatewayCommunicationError as exc:
-                _LOGGER.warning(
-                    "Connection attempt %d/%d failed: %s",
-                    attempt + 1,
-                    self._connect_attempts,
-                    exc,
-                )
+                if isinstance(exc.__cause__, ClientClosedError):
+                    _LOGGER.debug("Shared Modbus connection closed: %s", exc)
+                    return False
+                if not self._unit.connected:
+                    _LOGGER.warning(
+                        "Connection attempt %d/%d failed: %s",
+                        attempt + 1,
+                        self._connect_attempts,
+                        exc,
+                    )
             if self._unit.connected:
                 _LOGGER.debug("Connected to the Modbus gateway")
                 return True
 
             if attempt < self._connect_attempts - 1:
-                await asyncio.sleep(2**attempt)  # 1s, 2s, 4s
+                await asyncio.sleep(2**attempt)  # 1s, 2s
 
         _LOGGER.error(
             "Failed to establish Modbus connection after %d attempts",
@@ -280,27 +349,40 @@ class ModbusTransport:
         holder may have opened a new one since: that link is kept, so one
         entry's failure does not cut the requests of the others. A link is
         dropped only when a request of this transport failed and left it up
-        (a gateway that keeps the socket open but stopped answering), and no
-        new link was counted since. Waits for the operation in flight, if any:
-        it is never cut off. Returns False once the transport is closed.
+        (a gateway that keeps the socket open but stopped answering), no
+        request of any transport on the endpoint was answered since (the
+        requests in flight on it are given REQUEST_TIMEOUT to settle first),
+        and no new link was counted. Waits for the operation in flight, if any: it is
+        never cut off. Returns False once the transport is closed.
         """
         async with self._lock:
             if self._closed:
                 return False
-            if self._unit.connected and self._suspect_epoch == self._epoch:
-                await self._drop_link()
+            if self._link_unanswered():
+                # Requests of other entries may still be queued on the link:
+                # let them settle, an answer among them clears the link.
+                await self._peers.async_wait_settled(REQUEST_TIMEOUT)
+                if self._link_unanswered():
+                    await self._drop_link()
+            self._suspect = None
             return await self._connect()
+
+    def _link_unanswered(self) -> bool:
+        """Return True if the link is up and nothing answered since our failure."""
+        return self._unit.connected and self._suspect == (
+            self._epoch,
+            self._peers.answers,
+        )
 
     async def _drop_link(self) -> None:
         """Drop the shared link; the caller holds the lock."""
         _LOGGER.debug("Dropping the unresponsive Modbus link")
-        self._suspect_epoch = None
         try:
             await self._unit.disconnect()
         except (ModbusError, OSError) as exc:
             # The library drops the link regardless.
             _LOGGER.debug("Error dropping the Modbus link: %s", exc)
-        self._link_went_down()
+        self._peers.link_renewed()
 
     async def close(self) -> None:
         """Close the transport for good, once the operation in flight is over.
@@ -316,32 +398,48 @@ class ModbusTransport:
             if self._unsubscribe is not None:
                 self._unsubscribe()
                 self._unsubscribe = None
-            self._peers.discard(self)
+            self._peers.transports.discard(self)
 
-    async def _send[T](self, call: Callable[[], Awaitable[T]]) -> T:
-        """Send one request; the caller holds the lock.
+    async def _send[T](
+        self, call: Callable[[], Awaitable[T]], *, probe: bool = False
+    ) -> T:
+        """Send one request, bounded by REQUEST_TIMEOUT; the caller holds the lock.
 
         A Modbus exception response propagates as is, for the public methods
         to turn into ``None`` or ``False``. Every other library failure, and
-        the socket's ``OSError`` (``TimeoutError`` included), becomes
-        GatewayCommunicationError.
+        the socket's ``OSError`` (``TimeoutError`` included, ours too), becomes
+        GatewayCommunicationError. A probe never makes the link suspect.
         """
         if not self._unit.connected:
             # The library opens a new link for this request.
-            self._advance_epoch()
+            self._peers.link_renewed()
+        self._peers.request_started()
         try:
-            result = await call()
+            async with asyncio.timeout(REQUEST_TIMEOUT):
+                result = await call()
         except ModbusExceptionError:
-            self._suspect_epoch = None
+            self._answered()
             raise
-        except (ModbusError, OSError) as exc:
-            if self._unit.connected:
-                self._suspect_epoch = self._epoch
-            else:
-                self._link_went_down()
+        except (ModbusConnectionError, ModbusDesyncError) as exc:
+            # Lost or desynchronized: the library drops the link, and another
+            # holder may already have reopened it.
+            self._peers.link_renewed()
             raise GatewayCommunicationError(_describe(exc)) from exc
-        self._suspect_epoch = None
+        except (ModbusError, OSError) as exc:
+            if not self._unit.connected:
+                self._peers.link_renewed()
+            elif not probe:
+                self._suspect = (self._epoch, self._peers.answers)
+            raise GatewayCommunicationError(_describe(exc)) from exc
+        finally:
+            self._peers.request_settled()
+        self._answered()
         return result
+
+    def _answered(self) -> None:
+        """Record that the gateway answered: the link works."""
+        self._suspect = None
+        self._peers.answers += 1
 
     async def _request[T](self, call: Callable[[], Awaitable[T]]) -> T:
         """Run one request under the lock, unless the transport is closed."""

@@ -7,7 +7,8 @@ either the registers (a list), or a result object with ``isError()`` and
 result becomes a Modbus exception response. Raising from the backend raises
 from the unit. A ``ModbusConnectionError`` drops the link and fires the
 ``on_connection_lost`` callbacks, as the library does when the socket is lost;
-any other failure leaves the link up.
+a ``ModbusDesyncError`` drops it without them, as the library does on a
+desynchronized reply; any other failure leaves the link up.
 
 Like the shared connection, the unit connects lazily: a request on a dropped
 link opens a new one, unless ``connect_error`` is set.
@@ -20,7 +21,11 @@ import inspect
 from typing import Any
 from unittest.mock import MagicMock
 
-from modbus_connection import IllegalDataAddressError, ModbusConnectionError
+from modbus_connection import (
+    IllegalDataAddressError,
+    ModbusConnectionError,
+    ModbusDesyncError,
+)
 
 
 def _check(result: Any) -> Any:
@@ -84,6 +89,11 @@ class FakeUnit:
         except ModbusConnectionError:
             if self.connected:
                 self.lose_connection()
+            raise
+        except ModbusDesyncError:
+            # The library drops a desynchronized link as its owner: callbacks
+            # do not fire.
+            self.connected = False
             raise
         return _check(result)
 
