@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.6.0-beta.1] - 2026-12-19
+
 ### Changed
 - **Entries on one gateway now share one connection** (#419). The integration talks to the gateway through Home Assistant's built-in Modbus integration, which keeps a single TCP connection per gateway and queues the requests of every entry on it. Four units on one HC-A(16/64)MB gateway no longer open four connections, which some gateways dropped (#579). The pymodbus requirement is gone.
 - **Home Assistant 2026.9 or later is now required.** Installations on an older release stay on 2.5.x.

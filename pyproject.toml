@@ -1,6 +1,6 @@
 [project]
 name = "hass-hitachi-yutaki"
-version = "2.5.0"
+version = "2.6.0-beta.1"
 requires-python = ">=3.14.2"
 description = "Home Assistant custom integration for Hitachi Yutaki heat pumps"
 license = "MIT"
