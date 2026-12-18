@@ -34,6 +34,7 @@ class HitachiYutakiWaterHeater(
     """Representation of a Hitachi Yutaki Water Heater."""
 
     entity_description: HitachiYutakiWaterHeaterEntityDescription
+    _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
 
     def __init__(
         self,
@@ -48,7 +49,6 @@ class HitachiYutakiWaterHeater(
         self._attr_unique_id = f"{entry_id}_{description.key}"
         self._attr_device_info = device_info
         self._attr_has_entity_name = True
-        self._attr_temperature_unit = UnitOfTemperature.CELSIUS
 
         # Apply profile-specific overrides
         self._apply_profile_overrides()
@@ -87,7 +87,7 @@ class HitachiYutakiWaterHeater(
         return self.coordinator.last_update_success
 
     @property
-    def current_temperature(self) -> float | None:
+    def native_current_temperature(self) -> float | None:
         """Return the current temperature."""
         if self.coordinator.data is None:
             return None
@@ -95,12 +95,18 @@ class HitachiYutakiWaterHeater(
         return self.coordinator.api_client.get_dhw_current_temperature()
 
     @property
-    def target_temperature(self) -> float | None:
+    def native_target_temperature(self) -> float | None:
         """Return the temperature we try to reach."""
         if self.coordinator.data is None:
             return None
 
         return self.coordinator.api_client.get_dhw_target_temperature()
+
+    # Home Assistant before 2026.11 reads the legacy names.
+    if not hasattr(WaterHeaterEntity, "native_temperature_unit"):
+        _attr_temperature_unit = _attr_native_temperature_unit
+        current_temperature = native_current_temperature
+        target_temperature = native_target_temperature
 
     @property
     def current_operation(self) -> str | None:

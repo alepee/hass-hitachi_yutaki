@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Use Home Assistant's native temperature API for climate and water heater entities to clear the deprecation warnings (#573). Home Assistant 2025.1 and later remain supported.
+
 ## [2.5.0-beta.3] - 2026-12-07
 
 This beta makes commands to the heat pump reliable around reconnections and gateway reboots: writes go one at a time, a command is never sent to another unit, and a command the unit did not apply is reported as an error. It also explains short cycling with your installation's own heat balance, and fixes several measurements that kept a stale or default value.
