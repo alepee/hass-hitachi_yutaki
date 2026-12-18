@@ -345,7 +345,12 @@ async def test_reconnect_drops_the_link_when_queued_requests_fail_too(
     """Nothing answers on the link, the queued requests included: it is dropped."""
     silent = ModbusTransport(unit, peers=peers)
     other_unit = FakeUnit()
-    other_unit.backend.read_holding_registers.side_effect = _never_answers
+
+    async def _times_out(**_kwargs):
+        await asyncio.sleep(0.01)
+        raise ModbusTimeoutError("timeout")
+
+    other_unit.backend.read_holding_registers.side_effect = _times_out
     other = ModbusTransport(other_unit, peers=peers)
     await _fail_leaving_the_link_up(silent)
     unit.backend.read_input_registers.return_value = [0]
@@ -356,6 +361,116 @@ async def test_reconnect_drops_the_link_when_queued_requests_fail_too(
     with pytest.raises(GatewayCommunicationError):
         await queued
     assert unit.disconnects == 1
+
+
+async def test_a_recent_answer_to_an_idle_entry_keeps_the_link(unit, peers):
+    """The healthy entry is idle when the silent unit fails: the link still works.
+
+    Polls are not synchronized, so nothing answers while the silent unit's
+    entry recovers; the healthy entry's answer a few seconds earlier is proof
+    enough, and its epoch must not move.
+    """
+    healthy_unit = FakeUnit()
+    healthy_unit.backend.read_holding_registers.return_value = [1]
+    healthy = ModbusTransport(healthy_unit, peers=peers)
+    silent = ModbusTransport(unit, peers=peers)
+    with patch(f"{MODULE}._now", return_value=100.0):
+        assert await healthy.read_holding_registers(1000) == [1]
+    epoch = healthy.connection_epoch
+
+    with patch(f"{MODULE}._now", return_value=110.0):
+        await _fail_leaving_the_link_up(silent)
+        assert await silent.reconnect() is True
+
+    assert unit.disconnects == 0
+    assert healthy.connection_epoch == epoch
+
+
+async def test_an_old_answer_does_not_keep_a_dead_link(unit, peers):
+    """Past ANSWER_WINDOW, the other entries' answers prove nothing: dropped."""
+    other_unit = FakeUnit()
+    other_unit.backend.read_holding_registers.return_value = [1]
+    other = ModbusTransport(other_unit, peers=peers)
+    silent = ModbusTransport(unit, peers=peers)
+    with patch(f"{MODULE}._now", return_value=100.0):
+        await other.read_holding_registers(1000)
+
+    with patch(f"{MODULE}._now", return_value=131.0):
+        await _fail_leaving_the_link_up(silent)
+        unit.backend.read_input_registers.return_value = [0]
+        assert await silent.reconnect() is True
+
+    assert unit.disconnects == 1
+
+
+async def test_own_answers_do_not_keep_the_link(transport, unit):
+    """Only another entry's answer shows the link works for others."""
+    unit.backend.read_holding_registers.return_value = [1]
+    await transport.read_holding_registers(1000)
+    await _fail_leaving_the_link_up(transport)
+    unit.backend.read_input_registers.return_value = [0]
+
+    assert await transport.reconnect() is True
+    assert unit.disconnects == 1
+
+
+async def test_requests_wait_for_the_endpoint_outside_their_timeout(
+    peers, short_timeout
+):
+    """Entries polling together queue on the endpoint, not in the library.
+
+    The library serves one request at a time; with eight entries, the wait
+    behind the others exceeds REQUEST_TIMEOUT, yet only the request itself is
+    bounded, so none times out.
+    """
+    library_queue = asyncio.Lock()
+
+    async def _served_in_turn(**_kwargs):
+        async with library_queue:
+            await asyncio.sleep(0.02)
+        return [1]
+
+    transports = []
+    for _ in range(8):
+        entry_unit = FakeUnit()
+        entry_unit.backend.read_holding_registers.side_effect = _served_in_turn
+        transports.append(ModbusTransport(entry_unit, peers=peers))
+
+    results = await asyncio.gather(
+        *(transport.read_holding_registers(1000) for transport in transports)
+    )
+
+    assert results == [[1]] * 8
+
+
+async def test_a_drop_never_cuts_another_entrys_request(unit, peers):
+    """The link is dropped only once the request in flight on it is over."""
+    events: list[str] = []
+    release = asyncio.Event()
+    other_unit = FakeUnit()
+
+    async def _in_flight(**_kwargs):
+        events.append("request sent")
+        await release.wait()
+        events.append("request failed")
+        raise ModbusTimeoutError("timeout")
+
+    other_unit.backend.read_holding_registers.side_effect = _in_flight
+    other = ModbusTransport(other_unit, peers=peers)
+    silent = ModbusTransport(unit, peers=peers)
+    await _fail_leaving_the_link_up(silent)
+    unit.backend.read_input_registers.return_value = [0]
+    unit.backend.disconnect.side_effect = lambda: events.append("link dropped")
+    request = asyncio.create_task(other.read_holding_registers(1000))
+    await asyncio.sleep(0)
+    reconnect = asyncio.create_task(silent.reconnect())
+    await asyncio.sleep(0.01)
+    release.set()
+
+    with pytest.raises(GatewayCommunicationError):
+        await request
+    assert await reconnect is True
+    assert events == ["request sent", "request failed", "link dropped"]
 
 
 async def test_a_failing_disconnect_still_reconnects(transport, unit):
