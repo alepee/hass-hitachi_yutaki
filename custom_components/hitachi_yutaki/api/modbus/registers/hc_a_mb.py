@@ -20,7 +20,16 @@ from ....const import (
     OTCCalculationMethod,
 )
 from . import HitachiRegisterMap, RegisterDefinition
-from .codecs import HALF_DEGREE, SIGNED, TENTHS, UNSIGNED, EnumCodec, Prefixed, choice
+from .codecs import (
+    HALF_DEGREE,
+    SIGNED,
+    SIGNED_BYTE,
+    TENTHS,
+    UNSIGNED,
+    EnumCodec,
+    Prefixed,
+    choice,
+)
 
 # ──────────────────────────────────────────────────────────────────────────────
 # System configuration bit masks (from offset 140 — identical to ATW-MBS-02)
@@ -481,7 +490,7 @@ class HcAMbRegisterMap(HitachiRegisterMap):
             ),
             "compressor_te_evaporator_temp": RegisterDefinition(
                 self._outdoor_addr(2),
-                SIGNED,
+                SIGNED_BYTE,
             ),
             "compressor_current": RegisterDefinition(self._outdoor_addr(6), UNSIGNED),
             "compressor_frequency": RegisterDefinition(self._outdoor_addr(7), UNSIGNED),

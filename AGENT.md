@@ -77,7 +77,8 @@ See [docs/reference/domain-services.md](docs/reference/domain-services.md) for d
   `bool` themselves.
 - Every `RegisterDefinition` declares a **codec** (`api/modbus/registers/codecs/`)
   that decodes reads and encodes writes: no register is read or written raw.
-  Pick it from the documented type (`SIGNED` for (*1), `TENTHS` for tenths,
+  Pick it from the documented type (`SIGNED` for 16-bit (*1), `SIGNED_BYTE`
+  for a signed low byte (HC-A Te, #582), `TENTHS` for tenths,
   `HALF_DEGREE` for a room setpoint or room temperature, which the unit
   applies by half degrees (#540), an `EnumCodec` for a closed list of values,
   `UNSIGNED` otherwise). Codecs

@@ -18,6 +18,7 @@ from custom_components.hitachi_yutaki.api.modbus.registers.atw_mbs_02_pre2016 im
 from custom_components.hitachi_yutaki.api.modbus.registers.codecs import (
     HALF_DEGREE,
     SIGNED,
+    SIGNED_BYTE,
     TENTHS,
     UNSIGNED,
     EnumCodec,
@@ -67,6 +68,36 @@ class TestSigned:
         assert SIGNED.encode(-127) == 0xFF81
         with pytest.raises(ValueError):
             SIGNED.encode(40000)
+
+
+class TestSignedByte:
+    """The low byte carries the sign even when the high byte is zero."""
+
+    @pytest.mark.parametrize(
+        ("raw", "expected"),
+        [
+            (0x00, 0),
+            (0x7F, 127),
+            (0x80, -128),
+            (0xFA, -6),
+            (0xFF, -1),
+            (0xFFFA, -6),
+            (0xFFFF, -1),
+        ],
+    )
+    def test_decode(self, raw, expected):
+        """Accept both zero extension and sign extension."""
+        assert SIGNED_BYTE.decode(raw) == expected
+
+    def test_encode(self):
+        """Round-trip every byte and reject unrepresentable values."""
+        for value in range(-128, 128):
+            raw = SIGNED_BYTE.encode(value)
+            assert 0 <= raw <= 255
+            assert SIGNED_BYTE.decode(raw) == value
+        for bad in (-129, 128, 1.5):
+            with pytest.raises(ValueError):
+                SIGNED_BYTE.encode(bad)
 
 
 class TestTenths:

@@ -15,6 +15,13 @@ from custom_components.hitachi_yutaki.profiles.yutaki_s_combi import (
 )
 
 
+def test_evaporator_signed_byte():
+    """HC-A reports -6 °C as 250 while discharge can exceed 127 °C (#582)."""
+    regs = HcAMbRegisterMap().all_registers
+    assert regs["compressor_te_evaporator_temp"].codec.decode(250) == -6
+    assert regs["compressor_td_discharge_temp"].codec.decode(200) == 200
+
+
 class TestAddressComputation:
     """Test base address computation for various unit IDs."""
 
