@@ -19,7 +19,12 @@ def flatten_keys(obj: dict, prefix: str = "") -> set[str]:
 
 
 def main() -> int:
-    translations_dir = Path(__file__).resolve().parent.parent / "custom_components" / "hitachi_yutaki" / "translations"
+    translations_dir = (
+        Path(__file__).resolve().parent.parent
+        / "custom_components"
+        / "hitachi_yutaki"
+        / "translations"
+    )
     reference_file = translations_dir / "en.json"
 
     if not reference_file.exists():
@@ -30,7 +35,9 @@ def main() -> int:
         reference_keys = flatten_keys(json.load(f))
 
     errors = 0
-    translation_files = sorted(p for p in translations_dir.glob("*.json") if p.name != "en.json")
+    translation_files = sorted(
+        p for p in translations_dir.glob("*.json") if p.name != "en.json"
+    )
 
     if not translation_files:
         print("No translation files found besides en.json")
@@ -62,7 +69,9 @@ def main() -> int:
         print(f"\n{errors} file(s) with mismatched keys")
         return 1
 
-    print(f"\nAll {len(translation_files)} translation files match en.json ({len(reference_keys)} keys)")
+    print(
+        f"\nAll {len(translation_files)} translation files match en.json ({len(reference_keys)} keys)"
+    )
     return 0
 
 
