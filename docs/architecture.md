@@ -259,9 +259,10 @@ value (`None` for a read, `False` for a write) and raises
 client keeps the decision to reconnect and retry: `_with_reconnect` reconnects
 once on a `GatewayCommunicationError` and runs the read cycle or the write once
 more (the transport's `connection_epoch` records every link that may be new:
-the library's connection-lost report, a request starting on a dropped link,
-which the library reopens on its own, and a drop by any transport of the
-integration on the same endpoint), while a refused write is reported as a failure without a reconnection
+the library's connection-lost report, and, for every transport of the
+integration on the endpoint, a request sent on a dropped link, which the
+library reopens on its own, a drop, or a request failing on a lost or
+desynchronized link), while a refused write is reported as a failure without a reconnection
 (the gateway answered, the link is fine). A write is retried only once
 `async_verify_unit` proves the unit on the new connection (`before_retry`):
 a reconnection is when a multi-unit gateway may have moved the unit, and a
@@ -283,11 +284,15 @@ reboot, #511) never overlap, and a write-back re-checks
 always wins. A command also withdraws a lost value the last read queued and
 no plan took yet (the coordinator verifies the unit between the read and the
 restore), so it is never overwritten by the old reference. Each write says whether it is a write-back (`by_restore`), so a
-command is never mistaken for one. A reconnection keeps a link that another
-holder reopened after the library dropped the broken one; it drops the shared
-link only when its own request failed and left it up (a gateway that keeps the
-socket open but stopped answering), so one entry's failure does not cut the
-requests of the others. The transport is the only module of the integration
+command is never mistaken for one. Each library call is bounded by
+`REQUEST_TIMEOUT` (3 s, where the shared connection waits 10 s). A
+reconnection keeps a link that another holder reopened after the library
+dropped the broken one; it drops the shared link only when its own request
+failed and left it up (a gateway that keeps the socket open but stopped
+answering) and no request of any entry on the endpoint was answered since,
+once the requests queued on it have settled. One entry's failure, such as a
+unit switched off behind a serial bridge, does not cut the requests of the
+others. The transport is the only module of the integration
 that talks to the Modbus library (`homeassistant.components.modbus` and
 `modbus-connection`): it translates every library and socket exception raised
 by a register operation into `GatewayCommunicationError`, chained to the

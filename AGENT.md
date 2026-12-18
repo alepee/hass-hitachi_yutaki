@@ -106,16 +106,19 @@ See [docs/reference/domain-services.md](docs/reference/domain-services.md) for d
 - On a multi-unit gateway, the unit check (`async_verify_unit`) is bound to the
   client's `connection_epoch`: any new link, even one reopened inside a read,
   voids the proof before readings are published (`UnitIdentityGuard`). The
-  epoch advances on the library's connection-lost report, on a request that
-  starts while the link is down, and for every transport of the integration on
-  the endpoint when one of them drops the link or sees a failure leave it down
-  (the library does not tell the other holders). A write that reconnects is
+  epoch advances on the library's connection-lost report, and for every
+  transport of the integration on the endpoint (`LinkPeers`) when one of them
+  sends a request on a dropped link, drops the link, or sees a request fail on
+  a lost or desynchronized link (the library does not tell the other holders). A write that reconnects is
   retried only after `async_verify_unit` proves the unit on the new link;
   otherwise it fails.
-- `reconnect()` never drops a link the library already dropped and another
-  holder reopened: it drops the shared link only when its own failed request
-  left it up (a gateway that stopped answering) and no new link was counted
-  since.
+- Every library call is bounded by `REQUEST_TIMEOUT` (3 s; the shared
+  connection's own default is 10 s). `reconnect()` never drops a link the
+  library already dropped and another holder reopened: it drops the shared
+  link only when its own failed request left it up, no request of any
+  transport on the endpoint was answered since (queued ones are let settle
+  first; a silent unit behind a serial bridge is not a dead link) and no new
+  link was counted.
 - Providers own transport-specific validation, fallback identity and optional
   configuration URLs. Setup and config flows do not interpret Modbus states or
   exceptions.
