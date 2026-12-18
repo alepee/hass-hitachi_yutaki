@@ -61,8 +61,6 @@ import voluptuous as vol
 
 from homeassistant.core import HomeAssistant
 
-from ..base import HitachiApiClient
-
 
 @dataclass
 class StepSchema:
@@ -151,9 +149,13 @@ class GatewayConfigProvider(Protocol):
         ...
 
     async def async_validate_connection(
-        self, client: HitachiApiClient
+        self, hass: HomeAssistant, config: Mapping[str, Any]
     ) -> ConnectionValidation:
-        """Validate readiness and identity, handling transport errors and cleanup."""
+        """Validate readiness and identity of the gateway described by ``config``.
+
+        The provider builds and releases its own probe client, and turns
+        transport errors into form error keys.
+        """
         ...
 
     def fallback_unique_id(self, config: Mapping[str, Any]) -> str:

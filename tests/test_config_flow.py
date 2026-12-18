@@ -25,6 +25,7 @@ from custom_components.hitachi_yutaki.api.modbus.registers.atw_mbs_02_pre2016 im
 from custom_components.hitachi_yutaki.api.modbus.registers.hc_a_mb import (
     HcAMbRegisterMap,
 )
+from custom_components.hitachi_yutaki.api.modbus.transport import ModbusTransport
 from custom_components.hitachi_yutaki.config_flow import (
     SECTION_PREVENTIVE_MAINTENANCE,
     HitachiYutakiConfigFlow,
@@ -48,6 +49,8 @@ from custom_components.hitachi_yutaki.const import (
 from homeassistant import config_entries
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+
+from .api.modbus.fake_unit import FakeUnit
 
 # Standard test data matching the config flow schemas
 GATEWAY_USER_INPUT = {"gateway_type": "modbus_atw_mbs_02"}
@@ -123,16 +126,16 @@ _PATCH_ATW_CREATE_RM = "custom_components.hitachi_yutaki.api.config_providers.at
 _PATCH_ATW_PROFILES = (
     "custom_components.hitachi_yutaki.api.config_providers.atw_mbs_02.PROFILES"
 )
-_PATCH_CF_CREATE_CLIENT = (
-    "custom_components.hitachi_yutaki.config_flow.create_api_client"
-)
+# The validation client is built on a real temporary hold of Home Assistant's
+# Modbus link, which opens nothing until a request: the mocked client makes none.
+_PATCH_BUILD_CLIENT = "custom_components.hitachi_yutaki.api.build_api_client"
 
 
 def _patch_cf_client(gateway_info: MagicMock):
-    """Patch the flow's client factory to hand out the mocked client."""
+    """Patch the validation's client factory to hand out the mocked client."""
     return patch(
-        _PATCH_CF_CREATE_CLIENT,
-        side_effect=lambda _hass, config: gateway_info[
+        _PATCH_BUILD_CLIENT,
+        side_effect=lambda _hass, config, _transport: gateway_info[
             config["gateway_type"]
         ].client_class(),
     )
@@ -1395,13 +1398,11 @@ async def test_validation_uses_real_read_result_and_deserialized_state(
         "gen1": AtwMbs02Pre2016RegisterMap,
         "hc_a_mb": HcAMbRegisterMap,
     }
-    client = ModbusApiClient(hass, "test", "127.0.0.1", 502, 1, maps[variant]())
-    pymodbus_client = MagicMock()
-    pymodbus_client.is_socket_open.return_value = True
-    client._transport._client = pymodbus_client
-    response = MagicMock(registers=[raw_state])
-    response.isError.return_value = False
-    pymodbus_client.read_holding_registers.return_value = response
+    backend = MagicMock()
+    backend.read_holding_registers.return_value = [raw_state]
+    client = ModbusApiClient(
+        hass, "test", ModbusTransport(FakeUnit(backend)), maps[variant]()
+    )
     client.connect = AsyncMock(return_value=True)
     client.close = AsyncMock()
     client.get_model_key = AsyncMock(return_value="yutaki_s")
@@ -1416,7 +1417,7 @@ async def test_validation_uses_real_read_result_and_deserialized_state(
         else "modbus_atw_mbs_02",
     }
     with patch(
-        "custom_components.hitachi_yutaki.config_flow.create_api_client",
+        _PATCH_BUILD_CLIENT,
         return_value=client,
     ):
         result = await _flow(hass).async_validate_connection(config)
@@ -1426,7 +1427,7 @@ async def test_validation_uses_real_read_result_and_deserialized_state(
         assert result["errors"] == {"base": error}
         client.get_model_key.assert_not_awaited()
         client.async_get_unique_id.assert_not_awaited()
-        pymodbus_client.read_holding_registers.assert_called_once()
+        backend.read_holding_registers.assert_called_once()
     else:
         assert result["step_id"] == "advanced_features"
         client.get_model_key.assert_awaited_once()
@@ -1443,7 +1444,7 @@ async def test_transport_error_is_normalized_by_provider(hass: HomeAssistant) ->
         **POWER_INPUT,
     }
     with patch(
-        "custom_components.hitachi_yutaki.config_flow.create_api_client",
+        _PATCH_BUILD_CLIENT,
         return_value=client,
     ):
         result = await _flow(hass).async_validate_connection(config)
@@ -1479,7 +1480,7 @@ async def test_flow_preserves_provider_fallback_identity(
     }
     flow = _flow(hass)
     with patch(
-        "custom_components.hitachi_yutaki.config_flow.create_api_client",
+        _PATCH_BUILD_CLIENT,
         return_value=client,
     ):
         result = await flow.async_validate_connection(config)

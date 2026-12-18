@@ -1,8 +1,8 @@
-"""Tests for the version-gated parent link of registered devices."""
+"""Tests for the parent link of registered devices."""
 
 from __future__ import annotations
 
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
@@ -20,20 +20,13 @@ def _parent() -> MagicMock:
     return parent
 
 
-def test_recent_ha_links_by_device_id():
-    """HA 2026.8+ takes the parent's registry id, not its identifier."""
-    with patch(f"{_MODULE}._HAS_VIA_DEVICE_ID", True):
-        assert _via(_parent()) == {"via_device_id": "abc123"}
-
-
-def test_older_ha_links_by_identifier():
-    """Before 2026.8 only the identifier-based `via_device` exists."""
-    with patch(f"{_MODULE}._HAS_VIA_DEVICE_ID", False):
-        assert _via(_parent()) == {"via_device": ("hitachi_yutaki", "entry_gateway")}
+def test_links_by_device_id():
+    """The parent's registry id links the device, not its identifier."""
+    assert _via(_parent()) == {"via_device_id": "abc123"}
 
 
 async def test_child_is_linked_to_parent_in_registry(hass):
-    """On whichever HA version runs the suite, the link lands in the registry."""
+    """The link lands in the registry."""
     entry = MockConfigEntry(domain=DOMAIN)
     entry.add_to_hass(hass)
     registry = dr.async_get(hass)

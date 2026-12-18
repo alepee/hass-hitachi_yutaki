@@ -15,7 +15,7 @@ from homeassistant.core import callback
 from homeassistant.data_entry_flow import FlowResult, section
 from homeassistant.helpers import selector
 
-from .api import DEFAULT_GATEWAY_TYPE, GATEWAY_INFO, create_api_client
+from .api import DEFAULT_GATEWAY_TYPE, GATEWAY_INFO
 from .api.config_providers import GATEWAY_CONFIG_PROVIDERS, GatewayConfigProvider
 from .const import (
     CONF_CYCLING_DETECTION,
@@ -455,9 +455,7 @@ class HitachiYutakiConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
 
         provider = GATEWAY_CONFIG_PROVIDERS[config["gateway_type"]]()
-        api_client = create_api_client(self.hass, config)
-
-        validation = await provider.async_validate_connection(api_client)
+        validation = await provider.async_validate_connection(self.hass, config)
         if validation.error:
             errors["base"] = validation.error
         else:
