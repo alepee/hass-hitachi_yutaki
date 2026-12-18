@@ -78,8 +78,13 @@ The same rule applies to Recorder replay where heater binary sensor history is
 available. A discontinuity prevents integration across the excluded interval
 and does not count toward sample quality or integrated time. Missing heater
 history retains existing admission until a known status is observed; unavailable
-heater states retain the last known status. The space heater binary sensor is
-disabled by default and must be enabled for its history to be recorded.
+heater states retain the last known status.
+
+The `space_heater` binary sensor is disabled by default. Unless it was enabled
+and recorded, replay after a Home Assistant restart cannot identify past
+space heater runs. This affects only the 30-minute COP window. Live updates
+read both heater flags directly from the gateway even with the sensors disabled.
+
 Current-based electrical estimates are unaffected, including when a configured
 meter is unavailable. Anti-legionella compressor operation itself is not excluded.
 Thermal energy, electrical energy and cost accounting are independent of COP.

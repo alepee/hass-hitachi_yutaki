@@ -16,6 +16,15 @@ No personal information is ever collected. All data is identified by a non-rever
 | **Off** | Nothing | — |
 | **On** | Installation info (model, gateway type, configuration) + fine-grained metrics (temperatures, compressor frequency, power consumption) + a one-time register snapshot | Metrics every 5 min; installation info re-sent once per day; snapshot once after opt-in |
 
+### Electric heaters
+
+Every metrics point includes two booleans from the gateway, even when the
+corresponding binary sensors are disabled. `is_dhw_heater_active` reports the
+domestic hot water heater and `is_space_heater_active` the space heating
+element. When either is active and `electrical_power_source` is `measured`,
+the [COP calculation](domain-services.md#cop-calculation) skips that reading. The power
+reading remains in telemetry and counts toward energy and cost.
+
 ### Preventive-maintenance detectors
 
 When telemetry is on, the data also says how the opt-in [preventive-maintenance detectors](preventive-maintenance.md) behave, so their thresholds can be checked against real installations instead of a replay:
