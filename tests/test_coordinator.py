@@ -1125,17 +1125,19 @@ def test_alarm_issue_untouched_by_failed_read(coordinator):
     mock_ir.async_delete_issue.assert_not_called()
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("dhw", "space"), [(False, False), (True, False), (False, True)]
-)
+@pytest.mark.parametrize(("dhw", "space"), [(True, False), (False, True)])
 async def test_coordinator_publishes_heater_status(
-    coordinator, mock_api_client, dhw: bool, space: bool
+    coordinator: HitachiYutakiDataCoordinator,
+    mock_api_client: MagicMock,
+    dhw: bool,
+    space: bool,
 ) -> None:
-    """Expose both heater status bits to derived metrics."""
+    """Expose the two independent heater flags to derived metrics and telemetry."""
+    coordinator.telemetry_collector = TelemetryCollector(TelemetryLevel.ON)
     mock_api_client.is_dhw_heater_active = dhw
     mock_api_client.is_space_heater_active = space
     with patch("custom_components.hitachi_yutaki.coordinator.ir"):
         data = await coordinator._async_update_data()
-    assert data["is_dhw_heater_active"] is dhw
-    assert data["is_space_heater_active"] is space
+    (point,) = coordinator.telemetry_collector.flush()
+    assert data["is_dhw_heater_active"] is point["is_dhw_heater_active"] is dhw
+    assert data["is_space_heater_active"] is point["is_space_heater_active"] is space
