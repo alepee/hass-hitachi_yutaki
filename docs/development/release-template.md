@@ -29,70 +29,64 @@ release: X.Y.Z
 The release **name/tag** is `vX.Y.Z`. The release **body** opens with a themed H1 summarizing the release in a few words:
 
 ```
-# Hitachi Yutaki vX.Y.Z — <short theme>
+# Hitachi Yutaki vX.Y.Z: <short theme>
 ```
 
-Examples: `— Gateway recovery logging`, `— Pre-2016 Gateway Support, Anonymous Telemetry & Electricity Costs`.
+Examples: `: Gateway recovery logging`, `: Reliable commands and typed registers`.
 
 ## GitHub Release body
 
-Scale the sections to the release size (a patch may only need intro + Installation + Changelog; a minor/major uses Highlights + per-feature sections). Keep the emoji section headers used in past releases.
+Short and non-redundant: each change is said once, at the level of detail the reader needs. Scale the sections to the release (a patch may only need Bug Fixes + Installation; a minor/major adds Highlights and New Features). Keep the emoji section headers used in past releases.
 
 ```markdown
-# Hitachi Yutaki vX.Y.Z — <short theme>
+# Hitachi Yutaki vX.Y.Z: <short theme>
 
 [![Downloads for this release](https://img.shields.io/github/downloads/alepee/hass-hitachi_yutaki/vX.Y.Z/total.svg)](https://github.com/alepee/hass-hitachi_yutaki/releases/vX.Y.Z)
 
-<One or two sentences: what this release delivers and why it matters. Link the driving issues, e.g. ([#356](https://github.com/alepee/hass-hitachi_yutaki/issues/356)).>
+## 🎯 Highlights   <!-- minor/major only; replaces an intro paragraph -->
 
-## 🎯 Highlights   <!-- minor/major only -->
+- **<Feature>**: one-line value statement
+- **<Feature>**: one-line value statement
 
-- **<Feature>** — one-line value statement
-- **<Feature>** — one-line value statement
-
-## ✨ What's New   <!-- or "New Features" -->
+## ✨ New Features
 
 ### <Feature title> ([#NNN](https://github.com/alepee/hass-hitachi_yutaki/issues/NNN))
 
-<What changed, from the user's point of view. Include a short log/config snippet when it helps.>
+<One or two sentences: what the user can now see or do.>
 
-## 🐛 Bug Fixes   <!-- if any -->
+## 🐛 Bug Fixes
 
-### <Fix title> ([#NNN](https://github.com/alepee/hass-hitachi_yutaki/issues/NNN))
+- <What the user now observes, one line> ([#NNN](https://github.com/alepee/hass-hitachi_yutaki/issues/NNN))
 
-<What was wrong and what the user will now observe.>
+Smaller fixes and internal changes are listed in the [CHANGELOG](https://github.com/alepee/hass-hitachi_yutaki/blob/main/CHANGELOG.md).
 
 ## ⚠️ Upgrade note   <!-- only when the release needs a manual user action -->
 
-<Exact steps the user must take (e.g. delete orphaned entities, re-add a unit). Be specific: menu path, entity names, counts. State clearly what to KEEP vs remove. End with "New installations are unaffected." when true.>
+<Exact steps (menu path, entity names). State what to KEEP vs remove. End with "New installations are unaffected." when true.>
 
-## 🔧 Under the Hood   <!-- optional: CI / tooling / docs / internal changes worth noting -->
+## 🔧 Under the Hood   <!-- optional: only an internal change users should know about -->
 
-- <Internal change, with PR link.>
+<One or two sentences, with links.>
 
 ## 📦 Installation
 
-1. Update to `vX.Y.Z` via HACS   <!-- pre-release: → ⋮ → Redownload, enable "Show beta versions", pick vX.Y.Z -->
-2. Restart Home Assistant
+Update via HACS and restart Home Assistant. No migration needed.   <!-- or: "Follow the upgrade note above." -->
 
-<State migration needs explicitly: "No configuration changes or migration needed." or the required steps (incl. any action from the Upgrade note).>
-
-## 🐛 Bug Reports
-
-If you encounter issues, please report with:
-- Home Assistant version
-- Heat pump model and gateway type (ATW-MBS-02 Line-up 2016 / Before 2016, or HC-A(16/64)MB)
-- Relevant logs (`custom_components.hitachi_yutaki`)
+Found a bug? [Open an issue](https://github.com/alepee/hass-hitachi_yutaki/issues/new/choose).
 
 ---
 
 **Full Changelog:** [vPREV...vX.Y.Z](https://github.com/alepee/hass-hitachi_yutaki/compare/vPREV...vX.Y.Z)
 ```
 
+For a pre-release, Installation reads: "In HACS, open the integration, ⋮ → Redownload, enable "Show beta versions" and pick vX.Y.Z, then restart Home Assistant."
+
 ## Notes
 
-- Write release notes from the **user's** perspective (observable behavior), not the implementation diff. The `CHANGELOG.md` entries are the raw material; the release body reframes them.
-- Reuse the exact section headers and emoji above so releases read consistently.
-- Include `## ⚠️ Upgrade note` **only** when the release requires a manual user action (e.g. deleting orphaned entities); put it right after Bug Fixes and restate the action in Installation.
+- Write from the **user's** perspective: the effect they observe, not the mechanism. The `CHANGELOG.md` entries are the raw material; the release body selects and reframes them.
+- Say each change once. Highlights summarize, sections give the detail; do not add an intro paragraph that repeats the Highlights.
+- One line per bug fix, no sub-sections. Leave changes users will not notice (internal fixes, CI, refactors) to the CHANGELOG.
+- The migration status appears once, in Installation. Add `## ⚠️ Upgrade note` **only** when the release requires a manual user action, right after Bug Fixes.
+- Do not restate what to include in a bug report: the issue form already asks for it.
 - For a pre-release, publish with `--prerelease` and leave the previous stable tagged as "Latest" (see [Pre-releases (beta)](#pre-releases-beta)).
 - Always end with the `Full Changelog` compare link against the previous tag.
