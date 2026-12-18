@@ -298,9 +298,7 @@ async def test_sparse_heater_history_and_missing_states(
         hass.states.get.return_value = State(
             "sensor.power", "3000", {"unit_of_measurement": "W"}
         )
-        adapter.update(
-            {**raw, "water_outlet_temp": 40, "is_dhw_heater_active": False}
-        )
+        adapter.update({**raw, "water_outlet_temp": 40, "is_dhw_heater_active": False})
         assert service._accumulator.get_cop() == pytest.approx(
             replay[0].thermal_power / replay[0].electrical_power
         )

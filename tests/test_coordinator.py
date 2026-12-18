@@ -1126,7 +1126,9 @@ def test_alarm_issue_untouched_by_failed_read(coordinator):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("dhw", "space"), [(False, False), (True, False), (False, True)])
+@pytest.mark.parametrize(
+    ("dhw", "space"), [(False, False), (True, False), (False, True)]
+)
 async def test_coordinator_publishes_heater_status(
     coordinator, mock_api_client, dhw: bool, space: bool
 ) -> None:

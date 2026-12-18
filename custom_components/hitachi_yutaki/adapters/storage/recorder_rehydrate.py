@@ -125,7 +125,8 @@ async def async_replay_cop_history(
             parser = (
                 _parse_bool
                 if key.endswith("_running")
-                or key in (
+                or key
+                in (
                     "is_defrosting",
                     "is_dhw_heater_active",
                     "is_space_heater_active",
