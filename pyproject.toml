@@ -1,19 +1,24 @@
 [project]
 name = "hass-hitachi-yutaki"
 version = "2.5.0"
-requires-python = ">=3.13.2"
+requires-python = ">=3.14.2"
 description = "Home Assistant custom integration for Hitachi Yutaki heat pumps"
 license = "MIT"
-dependencies = [
-    "pymodbus>=3.6.9,<4.0.0",
-]
+# Runtime requirements come from Home Assistant: the integration talks to the
+# gateway through HA core's `modbus` integration (manifest `dependencies`).
+dependencies = []
 
 [dependency-groups]
 dev = [
-    "pytest-homeassistant-custom-component",
-    # HA 2026.10+ needs Python 3.14.2: without this floor, the universal lock
-    # keeps the 3.14.2+ fork on an old phac shared with the 3.13 one.
-    "pytest-homeassistant-custom-component>=0.13.373; python_full_version >= '3.14.2'",
+    # 0.13.363 pins HA 2026.9.0, the oldest supported release.
+    "pytest-homeassistant-custom-component>=0.13.363",
+    # Requirements of HA's `modbus` integration, which phac does not install:
+    # the range spans the versions HA 2026.9 (4.10.0, tmodbus 0.6.2) to
+    # 2026.12 (4.12.8, tmodbus 1.1.0) pin.
+    "modbus-connection[tmodbus]>=4.10.0,<5",
+    "tmodbus>=0.6.2,<2",
+    # The diagnostic scripts under scripts/ still talk to the gateway directly.
+    "pymodbus>=3.6.9,<4.0.0",
     "pytest",
     "pytest-asyncio",
     "ruff==0.17.7",

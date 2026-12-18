@@ -37,8 +37,10 @@ from homeassistant.helpers.update_coordinator import UpdateFailed
 
 @pytest.fixture
 def mock_hass():
-    """Create a mock Home Assistant instance."""
-    return MagicMock()
+    """Create a mock Home Assistant instance, running."""
+    hass = MagicMock()
+    hass.is_stopping = False
+    return hass
 
 
 @pytest.fixture
@@ -278,6 +280,23 @@ async def test_modbus_read_values_failure_reports_connection_error(
     mock_ir.async_create_issue.assert_called_once()
     assert mock_ir.async_create_issue.call_args.args[2] == "connection_error"
     mock_ir.async_delete_issue.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_failure_while_stopping_raises_no_connection_error(
+    coordinator, mock_api_client
+):
+    """HA closes the shared Modbus connections when it stops: not a gateway fault."""
+    coordinator.hass.is_stopping = True
+    mock_api_client.read_values = AsyncMock(side_effect=ConnectionError("closed"))
+
+    with (
+        patch("custom_components.hitachi_yutaki.coordinator.ir") as mock_ir,
+        pytest.raises(UpdateFailed),
+    ):
+        await coordinator._async_update_data()
+
+    mock_ir.async_create_issue.assert_not_called()
 
 
 @pytest.mark.asyncio

@@ -32,6 +32,14 @@ After a power cycle of the gateway or the heat pump, the H-LINK bus needs a few 
 
 **Fix:** wait 3-5 minutes after a restart. If the issue persists beyond that, check the wiring.
 
+## Gateway connection
+
+Since version 2.6 the integration reaches the gateway through Home Assistant's built-in Modbus integration (Home Assistant 2026.9 or later). Every entry on one gateway, for instance one per unit on an HC-A(16/64)MB, shares a single TCP connection whose requests are queued, instead of opening one connection each. A gateway accepts few simultaneous connections, so a client outside Home Assistant (a Modbus scanner, another home automation system) still takes one of them and can make the gateway drop requests.
+
+**Setup fails with "Unable to set up dependencies":** the integration depends on Home Assistant's Modbus integration, so a `modbus:` section in `configuration.yaml` that does not validate (for any device, not only the heat pump) stops it from setting up. Check the Home Assistant log for the Modbus configuration error, fix or remove that section, then restart.
+
+**"Another integration already uses this gateway with different connection settings":** Home Assistant holds one connection per gateway address (host and port), and another integration already uses that address with settings that cannot share it, for example a Modbus TLS connection. Setup then retries in the background. Remove or change the other integration's configuration for that gateway, or check that the host and port really point to the Hitachi gateway.
+
 ## Outdoor sensors unavailable, alarm 03
 
 Alarm 03 means the indoor unit has lost contact with the outdoor unit (power supply or communication cable between the two units). The gateway is fine: it keeps talking to the indoor unit, which reports `0` for everything it would normally relay from the outdoor unit. While the alarm lasts, the integration shows those readings (outdoor temperature, compressor discharge and evaporator temperatures, outdoor expansion valve, frequency, current) as unavailable rather than a false 0, and raises a repair issue. A non-zero outdoor temperature from an auxiliary sensor wired to the indoor unit is still shown.

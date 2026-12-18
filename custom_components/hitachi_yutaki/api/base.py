@@ -20,6 +20,15 @@ class GatewayCommunicationError(Exception):
     """
 
 
+class GatewayEndpointInUseError(GatewayCommunicationError):
+    """The gateway endpoint is already in use with incompatible link settings.
+
+    Raised when a client is built: Home Assistant shares one connection per
+    gateway endpoint, and another integration already holds that endpoint over
+    a link that cannot also serve this one.
+    """
+
+
 class ReadResult(Enum):
     """Result of a read_values operation.
 

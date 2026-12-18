@@ -32,7 +32,9 @@ from ...const import (
 )
 from ...profiles import PROFILES
 from .. import GATEWAY_INFO, create_register_map
-from ..base import GatewayCommunicationError, ReadResult
+from ..base import GatewayCommunicationError, GatewayEndpointInUseError, ReadResult
+from ..modbus.hc_a_mb import HcAMbApiClient
+from ..modbus.transport import async_temporary_transport
 from . import StepOutcome, StepSchema
 from .modbus import ModbusConfigProvider
 
@@ -108,75 +110,84 @@ class HcAMbConfigProvider(ModbusConfigProvider):
         gateway_type = "modbus_hc_a_mb"
         register_map = create_register_map(gateway_type, unit_id=unit_id)
         api_client_class = GATEWAY_INFO[gateway_type].client_class
-        api_client = api_client_class(
-            hass,
-            name=name,
-            host=host,
-            port=port,
-            slave=device_id,
-            register_map=register_map,
-        )
-
         try:
-            if not await api_client.connect():
-                return StepOutcome(errors={"base": "cannot_connect"})
-
-            # Read base keys for profile detection
-            keys_to_read = api_client.base_keys
-            result = await api_client.read_values(keys_to_read)
-            if result == ReadResult.GATEWAY_NOT_READY:
-                # _data is not populated; trying to decode would yield None
-                # values and crash. Surface a user-facing error instead.
-                return StepOutcome(errors={"base": "gateway_not_ready"})
-            all_data = {key: await api_client.read_value(key) for key in keys_to_read}
-
-            # Decode raw config to get boolean flags for profile detection
-            decoded_data = api_client.decode_config(all_data)
-            system_config = int(all_data.get("system_config") or 0)
-
-            # Read the unit's (Ou, Iu) identity from the gateway unit table.
-            # Ou keys the outdoor register block on multi-system gateways
-            # (#353); the pair identifies the unit across slot moves (#476).
-            slots = await api_client.async_read_unit_table(unit_id, 1)
-            unit_slot = slots[0] if slots and slots[0].is_valid else None
-
-            _LOGGER.debug("HC-A-MB detecting profile with data: %s", decoded_data)
-            detected_profiles = [
-                key for key, profile in PROFILES.items() if profile.detect(decoded_data)
-            ]
-            _LOGGER.debug("HC-A-MB detected profiles: %s", detected_profiles)
-
-            if not detected_profiles:
-                _LOGGER.warning(
-                    "No profile detected for HC-A-MB, showing all available profiles"
+            async with async_temporary_transport(
+                hass, host, port, device_id
+            ) as transport:
+                api_client = api_client_class(
+                    hass, name=name, transport=transport, register_map=register_map
                 )
-
-            # Persist system_config so COP services and device capabilities
-            # can be initialised on next setup before any refresh (#308).
-            config_data: dict[str, Any] = {
-                CONF_NAME: name,
-                CONF_MODBUS_HOST: host,
-                CONF_MODBUS_PORT: port,
-                CONF_MODBUS_DEVICE_ID: device_id,
-                CONF_SCAN_INTERVAL: scan_interval,
-                CONF_UNIT_ID: unit_id,
-            }
-            if system_config:
-                config_data["system_config"] = system_config
-            if unit_slot is not None:
-                config_data[CONF_OUTDOOR_CYCLE] = unit_slot.outdoor_cycle
-                config_data[CONF_INDOOR_ADDRESS] = unit_slot.indoor_address
-
-            return StepOutcome(
-                config_data=config_data,
-                detected_profiles=detected_profiles,
-            )
-
+                return await self._probe(
+                    api_client,
+                    {
+                        CONF_NAME: name,
+                        CONF_MODBUS_HOST: host,
+                        CONF_MODBUS_PORT: port,
+                        CONF_MODBUS_DEVICE_ID: device_id,
+                        CONF_SCAN_INTERVAL: scan_interval,
+                        CONF_UNIT_ID: unit_id,
+                    },
+                )
+        except GatewayEndpointInUseError:
+            return StepOutcome(errors={"base": "endpoint_in_use"})
         except GatewayCommunicationError:
             return StepOutcome(errors={"base": "cannot_connect"})
-        finally:
-            if api_client.connected:
-                await api_client.close()
+
+    @staticmethod
+    async def _probe(
+        api_client: HcAMbApiClient, config_data: dict[str, Any]
+    ) -> StepOutcome:
+        """Test connectivity and detect profiles on ``api_client``.
+
+        ``config_data`` holds the connection step's values; the gateway's
+        findings are added to it.
+        """
+        unit_id = config_data[CONF_UNIT_ID]
+        if not await api_client.connect():
+            return StepOutcome(errors={"base": "cannot_connect"})
+
+        # Read base keys for profile detection
+        keys_to_read = api_client.base_keys
+        result = await api_client.read_values(keys_to_read)
+        if result == ReadResult.GATEWAY_NOT_READY:
+            # _data is not populated; trying to decode would yield None
+            # values and crash. Surface a user-facing error instead.
+            return StepOutcome(errors={"base": "gateway_not_ready"})
+        all_data = {key: await api_client.read_value(key) for key in keys_to_read}
+
+        # Decode raw config to get boolean flags for profile detection
+        decoded_data = api_client.decode_config(all_data)
+        system_config = int(all_data.get("system_config") or 0)
+
+        # Read the unit's (Ou, Iu) identity from the gateway unit table.
+        # Ou keys the outdoor register block on multi-system gateways
+        # (#353); the pair identifies the unit across slot moves (#476).
+        slots = await api_client.async_read_unit_table(unit_id, 1)
+        unit_slot = slots[0] if slots and slots[0].is_valid else None
+
+        _LOGGER.debug("HC-A-MB detecting profile with data: %s", decoded_data)
+        detected_profiles = [
+            key for key, profile in PROFILES.items() if profile.detect(decoded_data)
+        ]
+        _LOGGER.debug("HC-A-MB detected profiles: %s", detected_profiles)
+
+        if not detected_profiles:
+            _LOGGER.warning(
+                "No profile detected for HC-A-MB, showing all available profiles"
+            )
+
+        # Persist system_config so COP services and device capabilities
+        # can be initialised on next setup before any refresh (#308).
+        if system_config:
+            config_data["system_config"] = system_config
+        if unit_slot is not None:
+            config_data[CONF_OUTDOOR_CYCLE] = unit_slot.outdoor_cycle
+            config_data[CONF_INDOOR_ADDRESS] = unit_slot.indoor_address
+
+        return StepOutcome(
+            config_data=config_data,
+            detected_profiles=detected_profiles,
+        )
 
     # ------------------------------------------------------------------
     # Config entry rules

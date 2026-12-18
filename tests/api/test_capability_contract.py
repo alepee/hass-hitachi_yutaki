@@ -29,7 +29,7 @@ from custom_components.hitachi_yutaki.api.modbus.registers.hc_a_mb import (
 )
 def test_public_capabilities_match_writable_keys(map_class, modes) -> None:
     """Callers need neither register addresses nor the map for optional controls."""
-    client = ModbusApiClient(MagicMock(), "test", "127.0.0.1", 502, 1, map_class())
+    client = ModbusApiClient(MagicMock(), "test", MagicMock(), map_class())
     assert client.supported_unit_modes == modes
     assert client.supports_key("system_state")
     assert not client.can_write("system_state")
@@ -55,7 +55,7 @@ def test_nonwritable_mode_has_no_supported_options() -> None:
         hvac_unit_mode_heat=1,
         hvac_unit_mode_auto=2,
     )
-    client = ModbusApiClient(MagicMock(), "test", "127.0.0.1", 502, 1, rmap)
+    client = ModbusApiClient(MagicMock(), "test", MagicMock(), rmap)
     assert client.supports_key("unit_mode")
     assert not client.can_write("unit_mode")
     assert client.supported_unit_modes == ()

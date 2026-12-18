@@ -51,8 +51,10 @@ nonblocking state 1.
 The provider also owns `fallback_unique_id`, `configuration_url` (which may
 return `None`), `same_gateway`, and `sensitive_config_keys` for diagnostics.
 Modbus fallback IDs retain the exact `host_device_unit-suffix` format in both
-setup and the config flow. Existing unique IDs are preserved. Pymodbus version
-compatibility lives in `api/modbus/compat.py`.
+setup and the config flow. Existing unique IDs are preserved. Probe clients run
+on a temporary hold of the gateway's shared connection
+(`async_temporary_transport`), and a gateway endpoint already held with other
+link settings becomes the `endpoint_in_use` form error.
 
 ### Data Keys
 
@@ -127,8 +129,11 @@ The API client validates that the key is writable before attempting the write.
 
 ## Modbus Implementation
 
-The current (and only) implementation uses Modbus TCP via pymodbus. All
-Modbus-specific concerns live in `api/modbus/`.
+The current (and only) implementation uses Modbus TCP over the shared
+connection of Home Assistant's `modbus` integration (`modbus-connection`): every
+entry on one gateway endpoint uses the same TCP connection (#419). All
+Modbus-specific concerns live in `api/modbus/`, and only
+`api/modbus/transport.py` talks to the Modbus library.
 
 ### RegisterDefinition
 

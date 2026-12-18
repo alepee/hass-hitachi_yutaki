@@ -31,8 +31,14 @@ from ...const import (
 )
 from ...profiles import PROFILES
 from .. import GATEWAY_INFO, create_register_map
-from ..base import GatewayCommunicationError, ReadResult
+from ..base import (
+    GatewayCommunicationError,
+    GatewayEndpointInUseError,
+    HitachiApiClient,
+    ReadResult,
+)
 from ..modbus.registers import GATEWAY_VARIANTS
+from ..modbus.transport import async_temporary_transport
 from . import StepOutcome, StepSchema
 from .modbus import ModbusConfigProvider
 
@@ -227,26 +233,29 @@ class AtwMbs02ConfigProvider(ModbusConfigProvider):
         register_map = create_register_map(
             _GATEWAY_TYPE, DEFAULT_UNIT_ID, gateway_variant=None
         )
-        api_client = api_client_class(
-            hass,
-            name=config[CONF_NAME],
-            host=config[CONF_MODBUS_HOST],
-            port=config[CONF_MODBUS_PORT],
-            slave=config[CONF_MODBUS_DEVICE_ID],
-            register_map=register_map,
-        )
         try:
-            if not await api_client.connect():
-                return False, "cannot_connect"
-            result = await api_client.read_values(api_client.gateway_keys)
-            if result == ReadResult.GATEWAY_NOT_READY:
-                return False, "gateway_not_ready"
-            return True, None
+            async with async_temporary_transport(
+                hass,
+                config[CONF_MODBUS_HOST],
+                config[CONF_MODBUS_PORT],
+                config[CONF_MODBUS_DEVICE_ID],
+            ) as transport:
+                api_client = api_client_class(
+                    hass,
+                    name=config[CONF_NAME],
+                    transport=transport,
+                    register_map=register_map,
+                )
+                if not await api_client.connect():
+                    return False, "cannot_connect"
+                result = await api_client.read_values(api_client.gateway_keys)
+                if result == ReadResult.GATEWAY_NOT_READY:
+                    return False, "gateway_not_ready"
+                return True, None
+        except GatewayEndpointInUseError:
+            return False, "endpoint_in_use"
         except GatewayCommunicationError:
             return False, "cannot_connect"
-        finally:
-            if api_client.connected:
-                await api_client.close()
 
     @staticmethod
     async def _detect_variant(
@@ -270,35 +279,36 @@ class AtwMbs02ConfigProvider(ModbusConfigProvider):
             register_map = create_register_map(
                 _GATEWAY_TYPE, DEFAULT_UNIT_ID, gateway_variant=variant_key
             )
-            api_client = api_client_class(
-                hass,
-                name="variant_probe",
-                host=config[CONF_MODBUS_HOST],
-                port=config[CONF_MODBUS_PORT],
-                slave=config[CONF_MODBUS_DEVICE_ID],
-                register_map=register_map,
-            )
             try:
-                if not await api_client.connect():
-                    return None
-                result = await api_client.read_values(api_client.gateway_keys)
-                if result != ReadResult.SUCCESS:
-                    # Gateway is reachable but not ready — skip auto-detect;
-                    # the user can still pick the variant manually.
-                    return None
-                unit_model = await api_client.read_value("unit_model")
-                if unit_model is not None and unit_model != "unknown":
-                    _LOGGER.debug(
-                        "Auto-detected variant %s (unit_model=%s)",
-                        variant_key,
-                        unit_model,
+                async with async_temporary_transport(
+                    hass,
+                    config[CONF_MODBUS_HOST],
+                    config[CONF_MODBUS_PORT],
+                    config[CONF_MODBUS_DEVICE_ID],
+                ) as transport:
+                    api_client = api_client_class(
+                        hass,
+                        name="variant_probe",
+                        transport=transport,
+                        register_map=register_map,
                     )
-                    return variant_key
+                    if not await api_client.connect():
+                        return None
+                    result = await api_client.read_values(api_client.gateway_keys)
+                    if result != ReadResult.SUCCESS:
+                        # Gateway is reachable but not ready: skip auto-detect;
+                        # the user can still pick the variant manually.
+                        return None
+                    unit_model = await api_client.read_value("unit_model")
+                    if unit_model is not None and unit_model != "unknown":
+                        _LOGGER.debug(
+                            "Auto-detected variant %s (unit_model=%s)",
+                            variant_key,
+                            unit_model,
+                        )
+                        return variant_key
             except GatewayCommunicationError:
                 _LOGGER.debug("Variant probe failed for %s", variant_key)
-            finally:
-                if api_client.connected:
-                    await api_client.close()
 
         return None
 
@@ -319,44 +329,54 @@ class AtwMbs02ConfigProvider(ModbusConfigProvider):
         register_map = create_register_map(
             _GATEWAY_TYPE, DEFAULT_UNIT_ID, gateway_variant=variant
         )
-        api_client = api_client_class(
-            hass,
-            name=context[CONF_NAME],
-            host=context[CONF_MODBUS_HOST],
-            port=context[CONF_MODBUS_PORT],
-            slave=context[CONF_MODBUS_DEVICE_ID],
-            register_map=register_map,
-        )
         try:
-            if not await api_client.connect():
-                return [], 0, "cannot_connect"
-
-            _LOGGER.debug("Fetching all values to allow profiles to detect device")
-            keys_to_read = api_client.base_keys
-            result = await api_client.read_values(keys_to_read)
-            if result == ReadResult.GATEWAY_NOT_READY:
-                # _data is not populated; trying to decode would yield None
-                # values and crash. Surface a user-facing error instead.
-                return [], 0, "gateway_not_ready"
-            all_data = {key: await api_client.read_value(key) for key in keys_to_read}
-
-            decoded_data = api_client.decode_config(all_data)
-            system_config = int(all_data.get("system_config") or 0)
-
-            _LOGGER.debug("Detecting profile with data: %s", decoded_data)
-            detected_profiles = [
-                key for key, profile in PROFILES.items() if profile.detect(decoded_data)
-            ]
-
-            _LOGGER.debug("Detected profiles: %s", detected_profiles)
-            if not detected_profiles:
-                _LOGGER.warning("No profile detected, showing all available profiles")
-            return detected_profiles, system_config, None
+            async with async_temporary_transport(
+                hass,
+                context[CONF_MODBUS_HOST],
+                context[CONF_MODBUS_PORT],
+                context[CONF_MODBUS_DEVICE_ID],
+            ) as transport:
+                api_client = api_client_class(
+                    hass,
+                    name=context[CONF_NAME],
+                    transport=transport,
+                    register_map=register_map,
+                )
+                return await AtwMbs02ConfigProvider._read_profiles(api_client)
+        except GatewayEndpointInUseError:
+            return [], 0, "endpoint_in_use"
         except GatewayCommunicationError:
             return [], 0, "cannot_connect"
-        finally:
-            if api_client.connected:
-                await api_client.close()
+
+    @staticmethod
+    async def _read_profiles(
+        api_client: HitachiApiClient,
+    ) -> tuple[list[str], int, str | None]:
+        """Read base_keys on ``api_client`` and detect profiles; see _detect_profiles."""
+        if not await api_client.connect():
+            return [], 0, "cannot_connect"
+
+        _LOGGER.debug("Fetching all values to allow profiles to detect device")
+        keys_to_read = api_client.base_keys
+        result = await api_client.read_values(keys_to_read)
+        if result == ReadResult.GATEWAY_NOT_READY:
+            # _data is not populated; trying to decode would yield None
+            # values and crash. Surface a user-facing error instead.
+            return [], 0, "gateway_not_ready"
+        all_data = {key: await api_client.read_value(key) for key in keys_to_read}
+
+        decoded_data = api_client.decode_config(all_data)
+        system_config = int(all_data.get("system_config") or 0)
+
+        _LOGGER.debug("Detecting profile with data: %s", decoded_data)
+        detected_profiles = [
+            key for key, profile in PROFILES.items() if profile.detect(decoded_data)
+        ]
+
+        _LOGGER.debug("Detected profiles: %s", detected_profiles)
+        if not detected_profiles:
+            _LOGGER.warning("No profile detected, showing all available profiles")
+        return detected_profiles, system_config, None
 
     # ------------------------------------------------------------------
     # Config entry rules

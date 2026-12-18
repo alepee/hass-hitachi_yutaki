@@ -4,11 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import threading
 import time
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from pymodbus.exceptions import ModbusException
+from modbus_connection import ModbusConnectionError
 import pytest
 
 from custom_components.hitachi_yutaki.api.base import (
@@ -38,12 +37,12 @@ from custom_components.hitachi_yutaki.api.modbus.registers.hc_a_mb import (
 )
 from custom_components.hitachi_yutaki.api.modbus.transport import ModbusTransport
 
+from .fake_unit import FakeUnit
 
-def _transport(hass, pymodbus_client) -> ModbusTransport:
-    """Build a transport whose pymodbus client is a mock."""
-    transport = ModbusTransport(hass, "127.0.0.1", 502, 1)
-    transport._client = pymodbus_client
-    return transport
+
+def _transport(hass, backend) -> ModbusTransport:
+    """Build a transport on a unit served by the mock ``backend``."""
+    return ModbusTransport(FakeUnit(backend))
 
 
 @pytest.fixture
@@ -58,7 +57,6 @@ def mock_hass():
 def mock_client():
     """Create a mock Modbus client."""
     client = MagicMock()
-    client.is_socket_open.return_value = True
     return client
 
 
@@ -120,8 +118,10 @@ async def test_async_get_unique_id_modbus_error(api_client, mock_client):
 
 @pytest.mark.asyncio
 async def test_async_get_unique_id_modbus_exception(api_client, mock_client):
-    """Test unique_id retrieval when ModbusException is raised."""
-    mock_client.read_input_registers.side_effect = ModbusException("Connection lost")
+    """Test unique_id retrieval when the library reports a lost link."""
+    mock_client.read_input_registers.side_effect = ModbusConnectionError(
+        "Connection lost"
+    )
 
     result = await api_client.async_get_unique_id()
 
@@ -528,7 +528,7 @@ async def test_write_is_not_retried_when_the_check_ran_on_another_connection(
     api._transport.reconnect = AsyncMock(return_value=True)
 
     async def _reconnecting_check() -> bool:
-        api._transport._epoch += 1  # pymodbus reopened the socket on its own
+        api._transport._epoch += 1  # the library reopened the link on its own
         return True
 
     api.async_verify_unit = AsyncMock(side_effect=_reconnecting_check)
@@ -555,80 +555,56 @@ async def test_read_retry_leaves_the_unit_check_to_the_coordinator(
     api.async_verify_unit.assert_not_awaited()
 
 
-class _ThreadedGateway:
-    """pymodbus clients served from real executor threads, logging each call.
-
-    The first client blocks its write until released and fails its reads, as
-    on a link that drops while a command waits for its acknowledgement; the
-    clients a reconnection builds answer every read with 0.
-    """
-
-    def __init__(self) -> None:
-        self.events: list[str] = []
-        self.write_entered = threading.Event()
-        self.release_write = threading.Event()
-        self.clients = 0
-
-    def build(self, **_kwargs) -> MagicMock:
-        self.clients += 1
-        name = f"client{self.clients}"
-        client = MagicMock()
-        client.is_socket_open.return_value = True
-        client.connect.return_value = True
-        client.close.side_effect = lambda: self.events.append(f"{name} close")
-        if self.clients == 1:
-            client.write_register.side_effect = self._blocking_write
-            client.read_holding_registers.side_effect = self._failing_read
-        else:
-            client.read_holding_registers.return_value = _make_modbus_result(0)
-        return client
-
-    def _blocking_write(self, **_kwargs):
-        self.events.append("write sent")
-        self.write_entered.set()
-        assert self.release_write.wait(5)
-        self.events.append("write acknowledged")
-        return _make_modbus_result(0)
-
-    def _failing_read(self, **_kwargs):
-        self.events.append("read failed")
-        raise ConnectionError("reset")
-
-
 @patch("custom_components.hitachi_yutaki.api.modbus.ir")
 @pytest.mark.asyncio
 async def test_reconnection_waits_for_the_write_in_flight(_mock_ir, mock_hass):
-    """A poll that loses the link cannot close the socket under a pending write.
+    """A poll that loses the link cannot drop it under a pending write.
 
-    Real executor threads: the write waits for its acknowledgement while the
-    poll's read fails and reconnects. The reconnection runs once the write is
-    over, so the write is sent once and reported as applied.
+    The write waits for its acknowledgement while the poll's read fails and
+    reconnects. The reconnection runs once the write is over, so the write is
+    sent once and reported as applied.
     """
-    loop = asyncio.get_running_loop()
-    mock_hass.async_add_executor_job = lambda job: loop.run_in_executor(None, job)
-    gateway = _ThreadedGateway()
-    with patch(
-        "custom_components.hitachi_yutaki.api.modbus.transport.ModbusTcpClient",
-        side_effect=gateway.build,
-    ):
-        api = _make_preflight_api_client(mock_hass, gateway.build())
+    events: list[str] = []
+    write_entered = asyncio.Event()
+    release_write = asyncio.Event()
+    backend = MagicMock()
 
-        command = asyncio.create_task(api.write_value("unit_power", 1))
-        await loop.run_in_executor(None, gateway.write_entered.wait, 5)
-        poll = asyncio.create_task(api.read_values(["unit_power"]))
-        await asyncio.sleep(0.1)  # time for the poll to fail and reconnect
-        gateway.release_write.set()
+    async def _blocking_write(**_kwargs):
+        events.append("write sent")
+        write_entered.set()
+        await release_write.wait()
+        events.append("write acknowledged")
 
-        assert await command is True
-        assert await poll is ReadResult.SUCCESS
+    reads = 0
 
-    assert gateway.events[:4] == [
+    def _read(**_kwargs):
+        nonlocal reads
+        reads += 1
+        if reads == 1:
+            events.append("read failed")
+            raise TimeoutError("no answer")
+        return [0]
+
+    backend.write_register.side_effect = _blocking_write
+    backend.read_holding_registers.side_effect = _read
+    backend.disconnect.side_effect = lambda: events.append("link dropped")
+    api = _make_preflight_api_client(mock_hass, backend)
+
+    command = asyncio.create_task(api.write_value("unit_power", 1))
+    await write_entered.wait()
+    poll = asyncio.create_task(api.read_values(["unit_power"]))
+    await asyncio.sleep(0.01)  # time for the poll to queue behind the write
+    release_write.set()
+
+    assert await command is True
+    assert await poll is ReadResult.SUCCESS
+    assert events[:4] == [
         "write sent",
         "write acknowledged",
         "read failed",
-        "client1 close",
+        "link dropped",
     ]
-    assert gateway.events.count("write sent") == 1
+    assert events.count("write sent") == 1
 
 
 @pytest.mark.asyncio
@@ -2011,15 +1987,22 @@ async def test_listener_called_when_a_reference_changes(
 
 
 @pytest.mark.asyncio
-async def test_close_never_raises(api_client, mock_client):
-    """A failing close reports False instead of replacing the caller's result."""
-    mock_client.close.side_effect = ConnectionResetError("reset by peer")
+async def test_close_reports_success_and_keeps_the_shared_link(api_client, mock_client):
+    """Closing releases the transport without dropping the link of the others."""
+    unit = api_client._transport._unit
 
-    assert await api_client.close() is False
+    assert await api_client.close() is True
+
+    assert unit.disconnects == 0
+    assert unit.connected is True
+    assert api_client.connected is False
 
 
 @pytest.mark.asyncio
-async def test_close_reports_success(api_client, mock_client):
-    """A clean close reports True."""
-    assert await api_client.close() is True
-    mock_client.close.assert_called_once()
+async def test_close_never_raises(api_client):
+    """A failing close reports False instead of replacing the caller's result."""
+    api_client._transport.close = AsyncMock(
+        side_effect=GatewayCommunicationError("reset by peer")
+    )
+
+    assert await api_client.close() is False

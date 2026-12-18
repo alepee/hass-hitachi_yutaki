@@ -61,7 +61,7 @@ custom_components/hitachi_yutaki/
 |
 |-- api/                         # Modbus communication layer
 |   |-- modbus/                  # Shared Modbus client (ModbusApiClient)
-|   |   |-- transport.py         # Modbus TCP transport (ModbusTransport)
+|   |   |-- transport.py         # Modbus transport on HA's shared link (ModbusTransport)
 |   |   |-- registers/           # Register definitions (ATW-MBS-02, ATW-MBS-02 pre-2016, HC-A(16/64)MB)
 |   |   +-- hc_a_mb/             # HC-A(16/64)MB client: unit table, unit binding
 |   +-- config_providers/        # Per-gateway config, profile detection, config entry rules
@@ -245,15 +245,24 @@ to the entity caller.
 
 `ModbusApiClient` holds the gateway logic (register maps, sentinel filtering,
 module gating, pending-write shadowing) and reaches the gateway only through a
-`ModbusTransport` (`api/modbus/transport.py`). The transport knows Modbus TCP
-alone: the connection, reconnection with backoff, and the holding/input register
-reads and the single-register write. It returns a Modbus exception response as a
+`ModbusTransport` (`api/modbus/transport.py`). The transport knows Modbus
+alone: the link, its recovery, and the holding/input register reads and the
+single-register write. The link belongs to Home Assistant: the transport holds
+a unit on the shared connection of HA core's `modbus` integration
+(`modbus-connection`), so every entry on one gateway endpoint uses the same TCP
+connection, with queued requests (#419, #579). Setup takes a unit bound to its
+config entry, released when the entry unloads (HA closes the link behind the
+last holder); config flows take a temporary one for the duration of a probe.
+The transport returns a Modbus exception response as a
 value (`None` for a read, `False` for a write) and raises
 `GatewayCommunicationError` (`api/base.py`) on a communication failure, so the
 client keeps the decision to reconnect and retry: `_with_reconnect` reconnects
 once on a `GatewayCommunicationError` and runs the read cycle or the write once
-more (the transport's `connection_epoch` records every new socket, including
-the ones pymodbus reopens on its own before a request), while a refused write is reported as a failure without a reconnection
+more (the transport's `connection_epoch` records every link that may be new:
+the library's connection-lost report, and, for every transport of the
+integration on the endpoint, a request sent on a dropped link, which the
+library reopens on its own, a drop, or a request failing on a lost or
+desynchronized link), while a refused write is reported as a failure without a reconnection
 (the gateway answered, the link is fine). A write is retried only once
 `async_verify_unit` proves the unit on the new connection (`before_retry`):
 a reconnection is when a multi-unit gateway may have moved the unit, and a
@@ -275,20 +284,33 @@ reboot, #511) never overlap, and a write-back re-checks
 always wins. A command also withdraws a lost value the last read queued and
 no plan took yet (the coordinator verifies the unit between the read and the
 restore), so it is never overwritten by the old reference. Each write says whether it is a write-back (`by_restore`), so a
-command is never mistaken for one. The transport is the only
-module of the integration that imports pymodbus (with its version shim
-`compat.py`): it translates every pymodbus and socket exception raised by a
-register operation or `close` into `GatewayCommunicationError`, chained to the
-original, and that is the only error clients and providers catch. `connect`
-reports failure as `False` after its retries, and a client's `close()` never
-raises, so a failing close cannot replace the result of a `finally` block.
-Closing a transport is final: pymodbus reopens a closed socket before a
-request, so a poll still in flight at unload would otherwise leave an orphan
-connection on a gateway with few connection slots. After `close()`, register
-operations raise `GatewayCommunicationError` and `connect`/`reconnect` return
-`False`, without touching pymodbus; a new setup builds a new client. Replacing
-the transport (HA's shared Modbus connection, #419, or another bus) leaves the
-gateway logic and the providers untouched.
+command is never mistaken for one. The entries of one endpoint send one
+request at a time behind an endpoint lock taken outside `REQUEST_TIMEOUT`
+(3 s, where the shared connection waits 10 s), so the timeout bounds the
+request alone and entries polling together never time out by queueing. A
+reconnection keeps a link that another holder reopened after the library
+dropped the broken one; it drops the shared link only when its own request
+failed and left it up (a gateway that keeps the socket open but stopped
+answering), no request on the endpoint was answered since (the requests queued
+ahead run first, and the drop never cuts one in flight), and no other entry got
+an answer within `ANSWER_WINDOW` (30 s). One entry's failure, such as a unit
+switched off behind a serial bridge, does not cut the link of the others nor
+force them to check their unit again. The transport is the only module of the integration
+that talks to the Modbus library (`homeassistant.components.modbus` and
+`modbus-connection`): it translates every library and socket exception raised
+by a register operation into `GatewayCommunicationError`, chained to the
+original, and that is the only error clients and providers catch. An endpoint
+already held by another integration with other link settings raises
+`GatewayEndpointInUseError` when the client is built: setup retries later,
+flows show `endpoint_in_use`. `connect` reports failure as `False` after its
+retries, and `close()` never raises, so a failing close cannot replace the
+result of a `finally` block. Closing a transport is final: the library reopens
+a dropped link before a request, so a poll still in flight at unload would
+otherwise bring the link back. After `close()`, register operations raise
+`GatewayCommunicationError` and `connect`/`reconnect` return `False`, without
+reaching the library; closing never drops the shared link, which HA closes
+behind the last holder. A new setup builds a new client. Replacing the
+transport (another bus) leaves the gateway logic and the providers untouched.
 
 Providers validate connection readiness and own transport-derived fallback
 identities and optional configuration URLs. Protocol exceptions are confined to

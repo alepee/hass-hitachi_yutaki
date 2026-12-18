@@ -3,6 +3,8 @@
 from collections.abc import Mapping
 from typing import Any
 
+from homeassistant.core import HomeAssistant
+
 from ...const import (
     CONF_MODBUS_DEVICE_ID,
     CONF_MODBUS_HOST,
@@ -10,7 +12,13 @@ from ...const import (
     CONF_UNIT_ID,
     DEFAULT_UNIT_ID,
 )
-from ..base import GatewayCommunicationError, HitachiApiClient, ReadResult
+from .. import async_temporary_api_client
+from ..base import (
+    GatewayCommunicationError,
+    GatewayEndpointInUseError,
+    HitachiApiClient,
+    ReadResult,
+)
 from . import ConnectionValidation
 
 
@@ -18,9 +26,18 @@ class ModbusConfigProvider:
     """Common transport-specific rules for Modbus gateway providers."""
 
     async def async_validate_connection(
-        self, client: HitachiApiClient
+        self, hass: HomeAssistant, config: Mapping[str, Any]
     ) -> ConnectionValidation:
         """Validate the connection without exposing transport details to the flow."""
+        try:
+            async with async_temporary_api_client(hass, config) as client:
+                return await self._validate(client)
+        except GatewayEndpointInUseError:
+            return ConnectionValidation(error="endpoint_in_use")
+
+    @staticmethod
+    async def _validate(client: HitachiApiClient) -> ConnectionValidation:
+        """Check readiness and identity on ``client``."""
         try:
             if not await client.connect():
                 return ConnectionValidation(error="cannot_connect")
@@ -37,9 +54,6 @@ class ModbusConfigProvider:
             return ConnectionValidation(hardware_id=await client.async_get_unique_id())
         except GatewayCommunicationError:
             return ConnectionValidation(error="cannot_connect")
-        finally:
-            if client.connected:
-                await client.close()
 
     def unique_id_suffix(self, config: Mapping[str, Any]) -> str:
         """Return the per-unit identity supplied by each concrete provider."""

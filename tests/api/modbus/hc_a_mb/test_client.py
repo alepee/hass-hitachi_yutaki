@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from pymodbus.exceptions import ModbusException
+from modbus_connection import ModbusConnectionError
 import pytest
 
 from custom_components.hitachi_yutaki.api.base import UnitBindingStatus
@@ -16,6 +16,8 @@ from custom_components.hitachi_yutaki.api.modbus.registers.hc_a_mb import (
     HcAMbRegisterMap,
 )
 from custom_components.hitachi_yutaki.api.modbus.transport import ModbusTransport
+
+from ..fake_unit import FakeUnit
 
 EMPTY = [0, 255, 255, 255]
 # Dump A from #476: 2x Yutaki S, 2x Yutampo R32.
@@ -33,9 +35,8 @@ def _registers_result(registers: list[int]) -> MagicMock:
 
 @pytest.fixture
 def mock_client():
-    """Create a mock pymodbus client serving the unit table."""
+    """Create a mock backend serving the unit table."""
     client = MagicMock()
-    client.is_socket_open.return_value = True
     return client
 
 
@@ -47,8 +48,7 @@ def api_client(mock_client):
     with patch.object(ModbusApiClient, "__init__", lambda *args, **kwargs: None):
         api = HcAMbApiClient()
     api._hass = hass
-    api._transport = ModbusTransport(hass, "127.0.0.1", 502, 1)
-    api._transport._client = mock_client
+    api._transport = ModbusTransport(FakeUnit(mock_client))
     api._register_map = HcAMbRegisterMap(unit_id=2)
     return api
 
@@ -119,7 +119,7 @@ async def test_read_unit_table_bad_result_returns_none(api_client, mock_client, 
 @pytest.mark.asyncio
 async def test_read_unit_table_exception_returns_none(api_client, mock_client):
     """A ModbusException during the read yields None."""
-    mock_client.read_input_registers.side_effect = ModbusException("boom")
+    mock_client.read_input_registers.side_effect = ModbusConnectionError("boom")
 
     assert await api_client.async_read_unit_table() is None
 
@@ -196,7 +196,7 @@ async def test_bind_pre_353_entry_on_an_empty_slot_is_unverified(
 @pytest.mark.asyncio
 async def test_bind_unreadable_table_is_unverified(api_client, mock_client):
     """An unreadable table leaves the client on its stored slot."""
-    mock_client.read_input_registers.side_effect = ModbusException("boom")
+    mock_client.read_input_registers.side_effect = ModbusConnectionError("boom")
 
     binding = await api_client.async_bind_unit(_entry(2, 5, 6))
 
@@ -230,7 +230,7 @@ async def test_verify_unreadable_slot_is_inconclusive(api_client, mock_client):
     """An unreadable slot is not a move."""
     _serve(mock_client, DUMP_A)
     await api_client.async_bind_unit(_entry(2, 5, 6))
-    mock_client.read_input_registers.side_effect = ModbusException("boom")
+    mock_client.read_input_registers.side_effect = ModbusConnectionError("boom")
 
     assert await api_client.async_verify_unit() is None
 
@@ -240,7 +240,7 @@ async def test_verify_still_runs_when_the_table_was_unreadable_at_setup(
     api_client, mock_client
 ):
     """An unverified binding keeps the stored pair as the runtime reference."""
-    mock_client.read_input_registers.side_effect = ModbusException("busy")
+    mock_client.read_input_registers.side_effect = ModbusConnectionError("busy")
     binding = await api_client.async_bind_unit(_entry(2, 5, 6))
     assert binding.status is UnitBindingStatus.UNVERIFIED
 

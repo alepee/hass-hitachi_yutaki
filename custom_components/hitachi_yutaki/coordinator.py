@@ -196,10 +196,12 @@ class HitachiYutakiDataCoordinator(DataUpdateCoordinator):
         The one place the issue is raised or cleared. A gateway that answers is
         reachable, whether its poll succeeds or reports GATEWAY_NOT_READY, so
         the issue only stays up while the gateway cannot be reached at all.
+        Never raised while Home Assistant stops: it closes the shared Modbus
+        connections then, and the issue would survive the restart.
         """
         if reachable:
             ir.async_delete_issue(self.hass, DOMAIN, "connection_error")
-        else:
+        elif not self.hass.is_stopping:
             ir.async_create_issue(
                 self.hass,
                 DOMAIN,

@@ -13,8 +13,6 @@ from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.const import (
     CONF_NAME,
     CONF_SCAN_INTERVAL,
-    MAJOR_VERSION,
-    MINOR_VERSION,
     __version__ as HA_VERSION,
 )
 from homeassistant.core import HomeAssistant
@@ -41,7 +39,13 @@ from .adapters.derived_metrics import (
     REFRIGERANT_STORE_VERSION,
     DerivedMetricsAdapter,
 )
-from .api import GATEWAY_INFO, HitachiApiClient, create_api_client
+from .api import (
+    GATEWAY_INFO,
+    GatewayCommunicationError,
+    HitachiApiClient,
+    async_temporary_api_client,
+    create_api_client,
+)
 from .api.base import UnitBindingStatus
 from .api.config_providers import GATEWAY_CONFIG_PROVIDERS, GatewayConfigProvider
 from .const import (
@@ -88,10 +92,6 @@ from .telemetry.fleet_ping import async_register_fleet_ping, async_unregister_fl
 from .telemetry.flush_schedule import TELEMETRY_FLUSH_INTERVAL, TelemetryFlushSchedule
 
 _LOGGER = logging.getLogger(__name__)
-
-# `async_get_or_create` takes `via_device_id` since HA 2026.8 and drops the
-# identifier-based `via_device` in 2027.8. Older releases only know the latter.
-_HAS_VIA_DEVICE_ID = (MAJOR_VERSION, MINOR_VERSION) >= (2026, 8)
 
 # Ceiling on the final flush at unload. The client retries three times with
 # backoff, so an unreachable endpoint would otherwise hold up a Home Assistant
@@ -275,8 +275,7 @@ async def _async_bind_unit(
     try:
         await _async_apply_unit_binding(hass, entry, api_client, provider)
     except ConfigEntryNotReady:
-        if api_client.connected:
-            await api_client.close()
+        await api_client.close()
         raise
 
 
@@ -372,10 +371,8 @@ def _build_telemetry_collector(
 
 
 def _via(parent: dr.DeviceEntry) -> dict[str, Any]:
-    """Return the keyword linking a device to its parent on this HA version."""
-    if _HAS_VIA_DEVICE_ID:
-        return {"via_device_id": parent.id}
-    return {"via_device": next(iter(parent.identifiers))}
+    """Return the keyword linking a device to its parent (``via_device_id``)."""
+    return {"via_device_id": parent.id}
 
 
 def _unit_sw_version(data: Mapping[str, Any] | None) -> str | None:
@@ -501,24 +498,20 @@ async def async_setup_entry(
             "Config entry has no unique_id, attempting to add one based on hardware identifier"
         )
 
-        # Create temporary API client for unique_id retrieval
-        temp_client = create_api_client(hass, entry.data)
-
         unique_id = None
         try:
-            if await temp_client.connect():
-                hw_id = await temp_client.async_get_unique_id()
-                if hw_id:
-                    unique_id = f"{DOMAIN}_{hw_id}_{unit_suffix}"
-                    _LOGGER.info(
-                        "Added hardware-based unique_id to existing config entry: %s",
-                        unique_id,
-                    )
+            # Temporary API client for unique_id retrieval
+            async with async_temporary_api_client(hass, entry.data) as temp_client:
+                if await temp_client.connect():
+                    hw_id = await temp_client.async_get_unique_id()
+                    if hw_id:
+                        unique_id = f"{DOMAIN}_{hw_id}_{unit_suffix}"
+                        _LOGGER.info(
+                            "Added hardware-based unique_id to existing config entry: %s",
+                            unique_id,
+                        )
         except Exception as exc:
             _LOGGER.debug("Error retrieving hardware identifier: %s", exc)
-        finally:
-            if temp_client.connected:
-                await temp_client.close()
 
         # Preserve the provider's legacy fallback identity for existing entries.
         if unique_id is None:
@@ -545,8 +538,12 @@ async def async_setup_entry(
     gateway_manufacturer = gateway_info.manufacturer
     gateway_model = gateway_info.model
 
-    # Instantiate the gateway client and bind it to the entry's unit
-    api_client = create_api_client(hass, entry.data)
+    # Instantiate the gateway client and bind it to the entry's unit. Entries
+    # on one gateway share its connection, held until the entry unloads.
+    try:
+        api_client = create_api_client(hass, entry.data, entry)
+    except GatewayCommunicationError as exc:
+        raise ConfigEntryNotReady(str(exc)) from exc
     await _async_bind_unit(
         hass, entry, api_client, GATEWAY_CONFIG_PROVIDERS[gateway_type]()
     )
@@ -1005,10 +1002,10 @@ async def async_unload_entry(
             await coordinator.derived_metrics.async_flush_cycling()
         await coordinator.async_flush_kept_values()
 
-        # Close API connection
-        if coordinator.api_client.connected:
-            _LOGGER.debug("Closing API connection")
-            await coordinator.api_client.close()
+        # Close the API client; the shared connection is released by Home
+        # Assistant once the last entry using it unloads.
+        _LOGGER.debug("Closing API client")
+        await coordinator.api_client.close()
 
         _LOGGER.info("Hitachi Yutaki integration unloaded successfully")
 

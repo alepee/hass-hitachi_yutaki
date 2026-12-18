@@ -50,20 +50,17 @@ class ModbusApiClient(HitachiApiClient):
         self,
         hass: HomeAssistant,
         name: str,
-        host: str,
-        port: int,
-        slave: int,
+        transport: ModbusTransport,
         register_map: HitachiRegisterMap | None = None,
-        transport: ModbusTransport | None = None,
     ) -> None:
-        """Initialize the Modbus client.
+        """Initialize the Modbus client on ``transport``.
 
-        ``transport`` defaults to a Modbus TCP connection to ``host:port``
-        addressing device ``slave``.
+        The transport addresses the gateway device; see
+        :func:`async_get_entry_transport` and :func:`async_temporary_transport`.
         """
         self._hass = hass
         self._name = name
-        self._transport = transport or ModbusTransport(hass, host, port, slave)
+        self._transport = transport
         self._data = {}
         self._register_map: HitachiRegisterMap = register_map or AtwMbs02RegisterMap()
         self._outage = GatewayOutage()
