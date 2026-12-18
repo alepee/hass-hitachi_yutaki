@@ -100,6 +100,8 @@ action:
 
 ## Installation
 
+Requires **Home Assistant 2026.9 or later**: the integration talks to the gateway through Home Assistant's built-in Modbus integration, which shares one connection per gateway. Older Home Assistant releases stay on version 2.5.x.
+
 ### HACS Installation (Recommended)
 
 [![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=alepee&repository=hass-hitachi_yutaki)
@@ -180,7 +182,7 @@ Separately from telemetry, the integration sends **one anonymous ping a day** pe
 
 - Verify the gateway is powered on and connected to your network
 - Check the IP address and port (default: 502) in the integration configuration
-- Ensure no other Modbus client is connected to the gateway (only one connection is supported)
+- Ensure no other Modbus client is connected to the gateway. Entries for several units on one gateway share a single connection, but a client outside Home Assistant opens one more
 - Verify the Modbus slave ID matches your gateway configuration (default: 1)
 
 ### Gateway shows "Desynchronized" state

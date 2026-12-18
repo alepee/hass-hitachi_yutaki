@@ -33,7 +33,7 @@ For detailed setup instructions, see [Getting Started](docs/development/getting-
 - **Squash merged**: each PR becomes a single commit on `main`
 - Provide a clear description of what changes and why
 - All CI checks must pass before merge:
-  - **Tests** (HA 2025.1.0 + latest)
+  - **Tests** (HA 2026.9.0 + latest)
   - **Lint** (ruff + translation keys)
   - **Validate** (HACS + hassfest)
 

@@ -4,7 +4,7 @@ Canonical, tool-agnostic guidance for any AI coding agent (Claude Code, Codex, C
 
 ## Project Overview
 
-Home Assistant custom integration for Hitachi air-to-water heat pumps (Yutaki and Yutampo models). Communicates via Modbus with ATW-MBS-02 and HC-A(16/64)MB gateways. Follows hexagonal architecture. The version source of truth is `manifest.json`. See [`docs/`](docs/) for detailed documentation.
+Home Assistant custom integration for Hitachi air-to-water heat pumps (Yutaki and Yutampo models). Communicates via Modbus with ATW-MBS-02 and HC-A(16/64)MB gateways, over the shared connection of Home Assistant's `modbus` integration. Follows hexagonal architecture. The version source of truth is `manifest.json`. See [`docs/`](docs/) for detailed documentation.
 
 ## Development Commands
 
@@ -94,23 +94,43 @@ See [docs/reference/domain-services.md](docs/reference/domain-services.md) for d
   client has a single write path behind its own lock, which write-backs
   re-check `KeptValues.wanted()` inside so a newer command always wins. Do not
   write to the transport around `write_value`/`_write`.
+- The link is Home Assistant's: every transport holds a unit on the shared
+  connection of HA core's `modbus` integration (manifest dependency, minimum
+  HA 2026.9), so all the entries on one gateway endpoint share one TCP
+  connection with queued requests (#419). Setup takes a unit bound to the
+  entry (`create_api_client(hass, data, entry)`, released at unload, HA closes
+  the link behind the last holder); flows and one-off probes take a temporary
+  one (`async_temporary_api_client`, providers' `async_temporary_transport`).
+  An endpoint already held with other link settings raises
+  `GatewayEndpointInUseError`: not ready at setup, `endpoint_in_use` in flows.
 - On a multi-unit gateway, the unit check (`async_verify_unit`) is bound to the
-  client's `connection_epoch`: any new connection, even one reopened inside a
-  read, voids the proof before readings are published (`UnitIdentityGuard`).
-  A write that reconnects is retried only after `async_verify_unit` proves the
-  unit on the new connection; otherwise it fails.
+  client's `connection_epoch`: any new link, even one reopened inside a read,
+  voids the proof before readings are published (`UnitIdentityGuard`). The
+  epoch advances on the library's connection-lost report, on a request that
+  starts while the link is down, and for every transport of the integration on
+  the endpoint when one of them drops the link or sees a failure leave it down
+  (the library does not tell the other holders). A write that reconnects is
+  retried only after `async_verify_unit` proves the unit on the new link;
+  otherwise it fails.
+- `reconnect()` never drops a link the library already dropped and another
+  holder reopened: it drops the shared link only when its own failed request
+  left it up (a gateway that stopped answering) and no new link was counted
+  since.
 - Providers own transport-specific validation, fallback identity and optional
   configuration URLs. Setup and config flows do not interpret Modbus states or
   exceptions.
-- Only `api/modbus/transport.py` (`ModbusTransport`, with its version shim
-  `compat.py`) talks to pymodbus. It
-  translates every pymodbus and socket exception raised by a register operation
-  or `close` into `GatewayCommunicationError` (`api/base.py`); `connect` reports
-  failure as `False` instead. Clients and providers catch that error alone, and
-  a client's `close()` never raises. Closing a transport is final: afterwards
-  nothing reaches pymodbus (which would reopen the socket), register operations
-  raise and `connect`/`reconnect` return `False`. Never import pymodbus elsewhere in the
-  integration (the diagnostic scripts under `scripts/` are outside this rule).
+- Only `api/modbus/transport.py` (`ModbusTransport`) talks to the Modbus
+  library (`homeassistant.components.modbus` and `modbus-connection`). It
+  translates every library and socket exception raised by a register operation
+  into `GatewayCommunicationError` (`api/base.py`); a Modbus exception response
+  is a value (`None`/`False`), and `connect` reports failure as `False`.
+  Clients and providers catch that error alone, and `close()` never raises.
+  Closing a transport is final: afterwards nothing reaches the library (whose
+  requests reopen a dropped link), register operations raise and
+  `connect`/`reconnect` return `False`; it never drops the shared link of the
+  other holders. Never import the Modbus library elsewhere in the integration
+  (the diagnostic scripts under `scripts/` are outside this rule and still use
+  pymodbus).
 
 ### COP Calculation
 - Coefficient of Performance monitoring using energy accumulation over time.
@@ -209,14 +229,14 @@ Tests live in `tests/` (mirrors the package layout):
 - `tests/entities/`, `tests/adapters/`, `tests/api/`, `tests/profiles/`: layer-specific tests.
 - `tests/test_telemetry_*.py`: telemetry unit + integration tests.
 - Uses `pytest` and `pytest-asyncio`. Run with `make test`.
-- CI (`ci.yml`) runs the suite, in parallel with `pytest -n auto`, on the oldest supported HA (2025.1.0, Python 3.13) and on the HA versions locked in `uv.lock` for Python 3.13 and 3.14. `uv run` must be called with `--no-sync` after pinning a phac version, otherwise it re-syncs the environment back to the lock; `UV_PYTHON` selects the matrix Python over `.python-version`.
+- CI (`ci.yml`) runs the suite, in parallel with `pytest -n auto`, on the oldest supported HA (2026.9.0, with the `modbus-connection` and `tmodbus` releases it pins) and on the HA version locked in `uv.lock`, both on Python 3.14. `uv run` must be called with `--no-sync` after pinning a phac version, otherwise it re-syncs the environment back to the lock; `UV_PYTHON` selects the matrix Python over `.python-version`.
 - `ci.yml` skips on a PR the jobs its files cannot break (a docs-only PR runs none; a push to `main` runs all) and cancels a PR's superseded runs. Its `ci` job is the **only required status check**: it passes when every job passed or was skipped. Add any new blocking job to its `needs`.
 - A daily canary (`ha-beta.yml`, not a required check) runs the latest stable release and `main` against each new HA beta published through `pytest-homeassistant-custom-component`, and opens a `ha-beta-regression` issue for tests that fail on the beta but pass on the current stable HA.
 
 ## Dependencies
 All dependencies are declared in `pyproject.toml` (single source of truth).
-- **Runtime**: `pymodbus`, Home Assistant core.
-- **Dev**: `pytest-homeassistant-custom-component`, `ruff`, `ty`, `pre-commit`, `pytest`, `pytest-asyncio`.
+- **Runtime**: Home Assistant core (>= 2026.9) and its `modbus` integration, which brings `modbus-connection` and `tmodbus`; no requirement of our own.
+- **Dev**: `pytest-homeassistant-custom-component`, `modbus-connection[tmodbus]` and `tmodbus` (phac does not install component requirements), `pymodbus` (diagnostic scripts), `ruff`, `ty`, `pre-commit`, `pytest`, `pytest-asyncio`.
 
 ## Operating Modes (preserved conventions)
 

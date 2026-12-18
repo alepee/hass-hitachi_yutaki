@@ -113,7 +113,7 @@
 
 | Rule | Status | Detail |
 |------|--------|--------|
-| `async-dependency` | Done | pymodbus supports asyncio |
+| `async-dependency` | Done | Home Assistant's shared Modbus connection (`modbus-connection`, `tmodbus`) is asyncio-native |
 | `inject-websession` | N/A | Modbus TCP, not HTTP |
 | `strict-typing` | Not done | Type hints present but no `py.typed` / strict mode |
 
