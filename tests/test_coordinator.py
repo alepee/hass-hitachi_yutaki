@@ -52,6 +52,8 @@ def mock_api_client():
     client.read_value = AsyncMock(return_value=None)
     client.base_keys = ["system_state"]
     client.is_defrosting = False
+    client.is_dhw_heater_active = False
+    client.is_space_heater_active = False
     client.restore_failed = False
     client.restore_lost_values = AsyncMock()
     return client
@@ -1121,3 +1123,23 @@ def test_alarm_issue_untouched_by_failed_read(coordinator):
 
     mock_ir.async_create_issue.assert_not_called()
     mock_ir.async_delete_issue.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("dhw", "space"), [(False, False), (True, False), (False, True)]
+)
+async def test_coordinator_publishes_heater_status(
+    coordinator: HitachiYutakiDataCoordinator,
+    mock_api_client: MagicMock,
+    dhw: bool,
+    space: bool,
+) -> None:
+    """Expose the two independent heater flags to derived metrics and telemetry."""
+    coordinator.telemetry_collector = TelemetryCollector(TelemetryLevel.ON)
+    mock_api_client.is_dhw_heater_active = dhw
+    mock_api_client.is_space_heater_active = space
+    with patch("custom_components.hitachi_yutaki.coordinator.ir"):
+        data = await coordinator._async_update_data()
+    (point,) = coordinator.telemetry_collector.flush()
+    assert data["is_dhw_heater_active"] is point["is_dhw_heater_active"] is dhw
+    assert data["is_space_heater_active"] is point["is_space_heater_active"] is space

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from datetime import datetime, timedelta
 import logging
 
@@ -27,6 +27,7 @@ _LOGGER = logging.getLogger(__name__)
 # Recorder. Events closer than this belong to the same poll. Kept below the
 # shortest scan interval (1 s) so two polls are never merged.
 _POLL_WINDOW = timedelta(seconds=0.5)
+_HEATER_KEYS = {"is_dhw_heater_active", "is_space_heater_active"}
 
 ThermalCalculator = Callable[[float, float, float], float]
 ElectricalCalculator = Callable[[float], float]
@@ -81,7 +82,7 @@ async def async_replay_cop_history(
     if not states_map:
         return []
 
-    timeline: list[tuple[datetime, str, float | str]] = []
+    timeline: list[tuple[datetime, str, float | str | None]] = []
     for key, entity_id in entity_ids.items():
         states = states_map.get(entity_id)
         if not states:
@@ -101,8 +102,7 @@ async def async_replay_cop_history(
             # using its own unit_of_measurement and store under "measured_power".
             for state in states:
                 parsed = _parse_power_kw(state)
-                if parsed is None:
-                    continue
+                # An unavailable meter restores the current-based estimate.
                 timeline.append(
                     (
                         _as_utc(state.last_changed or state.last_updated),
@@ -125,7 +125,9 @@ async def async_replay_cop_history(
         else:
             parser = (
                 _parse_bool
-                if key.endswith("_running") or key == "is_defrosting"
+                if key.endswith("_running")
+                or key == "is_defrosting"
+                or key in _HEATER_KEYS
                 else _parse_float
             )
             for state in states:
@@ -152,7 +154,11 @@ async def async_replay_cop_history(
     # Apply every change of a poll before admitting a sample. Otherwise entity
     # write order can attach the preceding meter value or mode.
     for timestamp, observations in _poll_windows(timeline):
-        latest.update(observations)
+        for key, value in observations.items():
+            if value is None:
+                latest.pop(key, None)
+            else:
+                latest[key] = value
         inlet = latest.get("water_inlet_temp")
         outlet = latest.get("water_outlet_temp")
         delta_t = outlet - inlet if inlet is not None and outlet is not None else None
@@ -168,6 +174,12 @@ async def async_replay_cop_history(
                 observations
             ),
         )
+        # Record the break even when the normal sampling cadence, mode or
+        # defrost guard would reject this observation.
+        if _heater_excludes_cop(latest):
+            if not measurements or not measurements[-1].is_discontinuity:
+                measurements.append(PowerMeasurement.discontinuity(timestamp))
+            continue
         if not guard.is_data_reliable or not required_keys.issubset(latest):
             continue
         if (
@@ -198,8 +210,8 @@ async def async_replay_cop_history(
 
 
 def _poll_windows(
-    timeline: list[tuple[datetime, str, float | str]],
-) -> Iterator[tuple[datetime, dict[str, float | str]]]:
+    timeline: list[tuple[datetime, str, float | str | None]],
+) -> Iterator[tuple[datetime, dict[str, float | str | None]]]:
     """Group a sorted timeline into gateway polls.
 
     A poll starts at its first event and takes every event within
@@ -207,14 +219,19 @@ def _poll_windows(
     poll, the last value of each key wins.
     """
     window_start: datetime | None = None
-    observations: dict[str, float | str] = {}
+    observations: dict[str, float | str | None] = {}
+    metered = False
     for timestamp, key, value in timeline:
         if window_start is not None and timestamp - window_start >= _POLL_WINDOW:
             yield window_start, observations
             window_start, observations = None, {}
-        if window_start is None:
-            window_start = timestamp
         observations[key] = value
+        if key == "measured_power":
+            metered = value is not None
+        # During fallback, carry heater changes into the next poll without
+        # starting a window or advancing the sampling clock on cached values.
+        if window_start is None and (metered or key not in _HEATER_KEYS):
+            window_start = timestamp
     if window_start is not None:
         yield window_start, observations
 
@@ -247,6 +264,13 @@ async def async_replay_compressor_states(
     return entries
 
 
+def _heater_excludes_cop(latest: Mapping[str, float | str]) -> bool:
+    """Exclude whole-unit meter readings while either electric heater is on."""
+    return latest.get("measured_power") is not None and bool(
+        latest.get("is_dhw_heater_active") or latest.get("is_space_heater_active")
+    )
+
+
 def _build_power_measurement(
     timestamp: datetime,
     latest: dict[str, float],
@@ -272,6 +296,7 @@ def _build_power_measurement(
         secondary_compressor_current=latest.get("secondary_compressor_current"),
         secondary_compressor_frequency=latest.get("secondary_compressor_frequency"),
         operation_mode=resolve_operation_mode(latest.get("operation_state")),
+        exclude_from_cop=_heater_excludes_cop(latest),
     )
 
     def historical_power(current: float) -> float:

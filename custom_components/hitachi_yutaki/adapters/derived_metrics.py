@@ -41,6 +41,7 @@ from ..const import (
 )
 from ..domain.models.cop import COPInput
 from ..domain.models.cycling import CyclingInput, CyclingStatus
+from ..domain.models.electrical import ElectricalPowerSource
 from ..domain.models.operation import MODE_COOLING, MODE_DHW, MODE_HEATING, MODE_POOL
 from ..domain.models.refrigerant import (
     RefrigerantBaseline,
@@ -394,11 +395,15 @@ class DerivedMetricsAdapter:
                 else None
             ),
             operation_mode=operation_mode,
+            exclude_from_cop=electrical.source is ElectricalPowerSource.MEASURED
+            and bool(
+                data.get("is_dhw_heater_active") or data.get("is_space_heater_active")
+            ),
         )
 
         # Update each COP service
         for key, service in self._cop_services.items():
-            if self.defrost_guard.is_data_reliable:
+            if self.defrost_guard.is_data_reliable or cop_input.exclude_from_cop:
                 service.update(cop_input)
 
             data[key] = service.get_value()
@@ -558,6 +563,13 @@ class DerivedMetricsAdapter:
         power_entity = self._config_entry_data.get(CONF_POWER_ENTITY)
         if power_entity:
             entity_map["power_entity"] = power_entity
+            for heater in ("dhw_heater", "space_heater"):
+                heater_id = registry.async_get_entity_id(
+                    "binary_sensor", DOMAIN, f"{entry_id}_{heater}"
+                )
+                if heater_id:
+                    entity_map[f"is_{heater}_active"] = heater_id
+
         voltage_entity = self._config_entry_data.get(CONF_VOLTAGE_ENTITY)
         if voltage_entity:
             entity_map["voltage_entity"] = voltage_entity

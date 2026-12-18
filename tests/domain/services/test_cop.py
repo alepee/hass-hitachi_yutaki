@@ -2,6 +2,8 @@
 
 from datetime import UTC, datetime, timedelta
 
+import pytest
+
 from custom_components.hitachi_yutaki.adapters.storage.in_memory import InMemoryStorage
 from custom_components.hitachi_yutaki.domain.models.cop import (
     COPInput,
@@ -285,3 +287,44 @@ class TestCOPReadTimeExpiry:
         assert (
             service.get_quality(timestamp=end + timedelta(hours=6)).quality == "no_data"
         )
+
+
+def test_trailing_marker_does_not_extend_sample_lifetime() -> None:
+    """A continuing heater run cannot keep old samples alive."""
+    accumulator = _build_service()._accumulator
+    start = FakeClock().wall
+    accumulator.add_measurement(6, 2, timestamp=start)
+    accumulator.add_measurement(6, 2, timestamp=start + timedelta(minutes=1))
+    accumulator.mark_discontinuity(start + timedelta(minutes=20))
+    assert accumulator.get_cop(start + timedelta(minutes=20)) == 3
+    expired = start + timedelta(minutes=32)
+    assert accumulator.get_cop(expired) is None
+    assert accumulator.get_quality(expired).measurements == 0
+
+
+@pytest.mark.parametrize("live_marker", [True, False])
+def test_preload_preserves_heater_interval(live_marker: bool) -> None:
+    """A break from the first live poll or the end of replay separates the intervals."""
+    service = _build_service()
+    accumulator = service._accumulator
+    start = FakeClock().wall
+    times = [start + timedelta(minutes=i) for i in range(6)]
+    if live_marker:
+        accumulator.mark_discontinuity(times[3])
+        # A conflicting historical reading must not replace the live marker.
+        last = PowerMeasurement(times[3], 99, 1)
+    else:
+        last = PowerMeasurement.discontinuity(times[3])
+    service.preload_measurements(
+        [
+            PowerMeasurement(times[1], 6, 2),
+            last,
+            PowerMeasurement(times[0], 6, 2),
+        ]
+    )
+    accumulator.add_measurement(12, 3, timestamp=times[4])
+    accumulator.add_measurement(12, 3, timestamp=times[5])
+    assert [m.timestamp for m in accumulator.measurements] == times[:2] + times[3:]
+    assert accumulator.measurements[2].is_discontinuity
+    assert service.get_value() == 3.6  # (6 + 12) / (2 + 3)
+    assert service.get_quality().time_span_minutes == 2

@@ -33,7 +33,8 @@ measurements over a sliding time window (default 30 minutes).
 ### Input
 
 `COPInput` carries: water inlet/outlet temperatures, water flow, compressor
-current/frequency, optional secondary compressor data, and operation mode.
+current/frequency, optional secondary compressor data, operation mode, and a
+flag to exclude contaminated whole-unit meter samples.
 
 ### Quality levels
 
@@ -71,6 +72,22 @@ inputs use explicit timestamps.
 `COPService.build_measurement` applies the configured mode filter and calculators
 to a historical input without mutating live state. The Recorder adapter
 normalizes each historical snapshot and passes it through that same path.
+When a whole-unit electrical meter provides the power reading, samples with
+either the DHW or space electric heater active are excluded in every COP mode.
+The same rule applies to Recorder replay where heater binary sensor history is
+available. A discontinuity prevents integration across the excluded interval
+and does not count toward sample quality or integrated time. Missing heater
+history retains existing admission until a known status is observed; unavailable
+heater states retain the last known status.
+
+The `space_heater` binary sensor is disabled by default. Unless it was enabled
+and recorded, replay after a Home Assistant restart cannot identify past
+space heater runs. This affects only the 30-minute COP window. Live updates
+read both heater flags directly from the gateway even with the sensors disabled.
+
+Current-based electrical estimates are unaffected, including when a configured
+meter is unavailable. Anti-legionella compressor operation itself is not excluded.
+Thermal energy, electrical energy and cost accounting are independent of COP.
 Directional thermal calculators remain directional during replay. A measured
 whole-unit electrical power reading has priority, including when compressor
 current is zero, and secondary currents are summed before a fallback estimate.
