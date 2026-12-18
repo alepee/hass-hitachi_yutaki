@@ -475,13 +475,15 @@ Some state registers about outdoor unit have been added. Using these registers i
 
 The outdoor unit block uses a **different** base from the indoor block (not the indoor `Modbus_Id`): it is keyed on the **outdoor refrigerant cycle**, `30000 + (Cycle × 100) + Offset`. The cycle is arbitrary and is *not* the `unit_id`; it is read from the gateway unit table (input register `200 + slot × 4 + 1`, `0xFF` meaning "no unit"), persisted at config time as `outdoor_cycle`, and falls back to cycle 0 when it cannot be read (#353, since v2.2.0-beta.1). The indoor address `Iu` (`+2`) is persisted with it as `indoor_address`: the slot moves when the bus is re-enumerated without a unit, so the integration binds each entry to its `(Ou, Iu)` pair and looks its slot up at every setup (#476, layout in [scan-reference.md](scan-reference.md#unit-table-fc4-200)). One outdoor unit is shared by all indoor units sitting on the same refrigerant cycle.
 
+The manual gives no range for offset 2 (Te). An HC-A16MB reported 250 for -6 °C and 255 for -1 °C (#582). Reading the low byte as signed also accepts sign-extended words such as `0xFFFA`. This applies only to Te. Discharge temperature can reach 200 °C, and no field readings establish byte encoding for indoor Tg/Ti or secondary compressor temperatures.
+
 > **Known limitation (#403).** On a gateway hosting several cycles, field data shows the extended outdoor registers populated **only for cycle 0**. At a secondary cycle, offsets `0`/`1`/`2` (outdoor air, discharge, evaporating temperature) carry live values, while `3`~`10` (number of running compressors, pressures, **total current**, **total frequency**, EVO/EVB) stay at `0` even with the compressor demonstrably running. This is a gateway behaviour, not a model limitation: a Yutampo R32 read at cycle 0 reports current and frequency normally. Consequence: on such a unit, `electrical_power` cannot be estimated from the compressor current, and a **Power Sensor** must be configured to get any electrical reading. Not yet confirmed whether a non-Yutampo unit at a non-zero cycle behaves the same.
 
 | Offset | Description | Values | R/W |
 |---|---|---|---|
 | 0 | Outdoor Air Temperature | -63°C ~ 63°C | Read |
 | 1 | Compressor Discharge Temperature | 0~200 °C | Read |
-| 2 | Heating Evaporating Temperature | — | Read |
+| 2 | Heating Evaporating Temperature | Signed low byte (field observation, #582) | Read |
 | 3 | Number of operating Compressor | — | Read |
 | 4 | Discharge Pressure | 0.0~5.0 MPa (0.1 MPa) | Read |
 | 5 | Suction Pressure | -0.2~2.0 MPa (0.1 MPa or 0.01 MPa depending unit) | Read |

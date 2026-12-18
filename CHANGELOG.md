@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - Use Home Assistant's native temperature API for climate and water heater entities to clear the deprecation warnings (#573). Home Assistant 2025.1 and later remain supported.
+- Decode negative HC-A evaporating temperatures correctly so that -6 °C no longer appears as 250 °C or skews refrigerant superheat (#582). Home Assistant does not rewrite previously recorded long-term statistics.
 
 ## [2.5.0-beta.3] - 2026-12-07
 
