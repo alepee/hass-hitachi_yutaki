@@ -15,6 +15,7 @@ from custom_components.hitachi_yutaki.repairs import (
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import issue_registry as ir
+from tests.repair_flow import bind_issue_id
 
 
 def _make_entry(*, entry_id: str = "test_entry_id") -> MockConfigEntry:
@@ -44,7 +45,7 @@ async def _init_flow(
     """Create and initialize a RefrigerantServicedRepairFlow with context."""
     flow = RefrigerantServicedRepairFlow()
     flow.hass = hass
-    flow.issue_id = issue_id
+    bind_issue_id(flow, issue_id)
     flow.handler = DOMAIN
     flow.init_data = {"issue_id": issue_id}
     return flow
