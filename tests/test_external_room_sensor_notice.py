@@ -48,7 +48,7 @@ async def _repair_flow(
     flow = await async_create_fix_flow(hass, issue_id, None)
     assert isinstance(flow, ExternalRoomSensorNoticeRepairFlow)
     flow.hass = hass
-    flow.issue_id = issue_id
+    flow.context = {"issue_id": issue_id}
     flow.handler = DOMAIN
     return flow
 

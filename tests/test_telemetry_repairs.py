@@ -52,7 +52,7 @@ async def _init_repair_flow(
     """Create and initialize an EnableTelemetryRepairFlow with proper context."""
     flow = EnableTelemetryRepairFlow()
     flow.hass = hass
-    flow.issue_id = issue_id
+    flow.context = {"issue_id": issue_id}
     flow.handler = DOMAIN
     flow.init_data = {"issue_id": issue_id}
     return flow

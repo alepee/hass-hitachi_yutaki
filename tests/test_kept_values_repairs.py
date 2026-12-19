@@ -31,7 +31,7 @@ def _make_entry() -> MockConfigEntry:
 def _init_flow(hass: HomeAssistant, issue_id: str) -> RetryKeptValuesRepairFlow:
     flow = RetryKeptValuesRepairFlow()
     flow.hass = hass
-    flow.issue_id = issue_id
+    flow.context = {"issue_id": issue_id}
     flow.handler = DOMAIN
     flow.init_data = {"issue_id": issue_id}
     return flow
