@@ -16,6 +16,7 @@ from custom_components.hitachi_yutaki.repairs import (
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import issue_registry as ir
+from tests.repair_flow import bind_issue_id
 
 pytestmark = pytest.mark.asyncio
 
@@ -48,7 +49,7 @@ async def _repair_flow(
     flow = await async_create_fix_flow(hass, issue_id, None)
     assert isinstance(flow, ExternalRoomSensorNoticeRepairFlow)
     flow.hass = hass
-    flow.context = {"issue_id": issue_id}
+    bind_issue_id(flow, issue_id)
     flow.handler = DOMAIN
     return flow
 

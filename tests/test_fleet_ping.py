@@ -40,6 +40,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.storage import Store
+from tests.repair_flow import bind_issue_id
 
 _REPO_ROOT = Path(__file__).parent.parent
 
@@ -340,7 +341,7 @@ async def _repair_flow(hass: HomeAssistant, entry_id: str) -> FleetPingNoticeRep
     flow = await async_create_fix_flow(hass, issue_id, None)
     assert isinstance(flow, FleetPingNoticeRepairFlow)
     flow.hass = hass
-    flow.context = {"issue_id": issue_id}
+    bind_issue_id(flow, issue_id)
     flow.handler = DOMAIN
     return flow
 

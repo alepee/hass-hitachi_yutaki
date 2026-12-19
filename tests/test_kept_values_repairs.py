@@ -15,6 +15,7 @@ from custom_components.hitachi_yutaki.repairs import (
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import issue_registry as ir
+from tests.repair_flow import bind_issue_id
 
 
 def _make_entry() -> MockConfigEntry:
@@ -31,7 +32,7 @@ def _make_entry() -> MockConfigEntry:
 def _init_flow(hass: HomeAssistant, issue_id: str) -> RetryKeptValuesRepairFlow:
     flow = RetryKeptValuesRepairFlow()
     flow.hass = hass
-    flow.context = {"issue_id": issue_id}
+    bind_issue_id(flow, issue_id)
     flow.handler = DOMAIN
     flow.init_data = {"issue_id": issue_id}
     return flow
