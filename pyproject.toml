@@ -21,7 +21,7 @@ dev = [
     "pymodbus>=3.6.9,<4.0.0",
     "pytest",
     "pytest-asyncio",
-    "ruff==0.17.7",
+    "ruff==0.17.8",
     "pre-commit>=4.3.0",
     "colorlog>=6.9.0",
     "ty==1.4.0",
